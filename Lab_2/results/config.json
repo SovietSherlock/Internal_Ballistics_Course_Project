@@ -1,0 +1,118 @@
+{
+  "task": {
+    "function": "x^2+y^2+a*(2-cos(4*x)-cos(4*y))",
+    "main_a": 1.0,
+    "control_a": 0.0,
+    "bounds": {
+      "x": [
+        -2.5,
+        2.0
+      ],
+      "y": [
+        -1.5,
+        3.0
+      ]
+    },
+    "constraints": [
+      "x<=2",
+      "y<=3",
+      "x+y>=0.5"
+    ]
+  },
+  "contract": {
+    "feasibility_tolerance": 1e-06,
+    "rho_values": [
+      1.0,
+      10.0,
+      100.0
+    ],
+    "main_rho": 100.0,
+    "budget_f_evaluations": 600,
+    "parallelism": 1,
+    "objective_cache": false
+  },
+  "methods": {
+    "SLSQP-C": {
+      "library": "scipy.optimize.minimize",
+      "method": "SLSQP",
+      "constraints": "Bounds + x+y>=0.5",
+      "maxiter": 10000,
+      "ftol": 1e-09
+    },
+    "DE-C": {
+      "library": "scipy.optimize.differential_evolution",
+      "constraints": "Bounds + LinearConstraint",
+      "popsize": 15,
+      "maxiter": 10000,
+      "tol": 0.0,
+      "atol": 0.0,
+      "polish": false,
+      "workers": 1,
+      "updating": "immediate"
+    },
+    "SLSQP-P": {
+      "library": "scipy.optimize.minimize",
+      "method": "SLSQP",
+      "constraints": "Bounds only; x+y handled by P",
+      "maxiter": 10000,
+      "ftol": 1e-09
+    },
+    "TPE-P": {
+      "library": "optuna.TPESampler",
+      "suggest": "uniform continuous x,y in Bounds",
+      "n_startup_trials": 20,
+      "n_jobs": 1,
+      "pruning": false
+    }
+  },
+  "run_matrix": {
+    "main": "4 methods x 2 directions x 5 run_id",
+    "penalty": "SLSQP-P rho=1,10 x 2 directions x 5 run_id",
+    "control": "4 methods x 2 directions x run_id=1",
+    "expected_independent_runs": 68,
+    "seeds": [
+      11,
+      23,
+      37,
+      51,
+      71
+    ],
+    "starts": [
+      [
+        -1.0,
+        2.0
+      ],
+      [
+        0.25,
+        0.25
+      ],
+      [
+        1.5,
+        2.5
+      ],
+      [
+        -2.0,
+        2.75
+      ],
+      [
+        1.0,
+        -0.25
+      ]
+    ]
+  },
+  "environment": {
+    "python": "3.14.7 (tags/v3.14.7:823f032, Aug  5 2026, 10:51:32) [MSC v.1944 64 bit (AMD64)]",
+    "platform": "Windows-10-10.0.19045-SP0",
+    "numpy": "2.5.3",
+    "scipy": "1.18.1",
+    "optuna": "5.0.0",
+    "matplotlib": "3.11.2"
+  },
+  "execution": {
+    "generated_at_utc": "2026-10-20T16:11:25Z",
+    "total_elapsed_s": 17.365353400004096,
+    "evaluations_rows": 14709,
+    "iterations_rows": 229,
+    "runs_rows": 68
+  }
+}
