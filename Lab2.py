@@ -760,6 +760,380 @@ def run_all_experiments() -> dict[str, Any]:
     return config
 
 
+def _read_csv(path: Path) -> list[dict[str, str]]:
+    """Прочитать сохранённый CSV без запуска вычислительного эксперимента."""
+
+    with path.open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def _as_float(value: str | None) -> float | None:
+    return None if value in {None, ""} else float(value)
+
+
+def _as_bool(value: str | None) -> bool:
+    return str(value).lower() == "true"
+
+
+def load_saved_results() -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, str]]]:
+    """Загрузить evaluations, runs и iteration trace из результатов на диске."""
+
+    paths = (
+        RESULTS_DIR / "evaluations.csv",
+        RESULTS_DIR / "runs.csv",
+        RESULTS_DIR / "iterations.csv",
+    )
+    missing = [str(path) for path in paths if not path.exists()]
+    if missing:
+        raise FileNotFoundError(f"отсутствуют результаты для report: {', '.join(missing)}")
+    return tuple(_read_csv(path) for path in paths)  # type: ignore[return-value]
+
+
+def _grid_values(a: float, nodes: int = 250) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    x_values = np.linspace(*X_BOUNDS, nodes)
+    y_values = np.linspace(*Y_BOUNDS, nodes)
+    x_grid, y_grid = np.meshgrid(x_values, y_values)
+    values = np.asarray(objective_function(x_grid, y_grid, a), dtype=float)
+    mask = _domain_mask(x_values, y_values)
+    return x_grid, y_grid, np.ma.masked_where(~mask, values), mask
+
+
+def _plot_domain_boundary(axis: Any) -> None:
+    vertices = (*domain_vertices(), domain_vertices()[0])
+    axis.plot(
+        [vertex[0] for vertex in vertices],
+        [vertex[1] for vertex in vertices],
+        color="black",
+        linestyle="--",
+        linewidth=1.1,
+        label="граница области",
+    )
+    axis.set_xlim(X_BOUNDS)
+    axis.set_ylim(Y_BOUNDS)
+    axis.set_xlabel("x (безразмерная величина)")
+    axis.set_ylabel("y (безразмерная величина)")
+
+
+def _save_figure(figure: Any, filename: str) -> Path:
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    output_path = FIGURES_DIR / filename
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=180)
+    plt.close(figure)
+    return output_path
+
+
+def _figure_domain_and_control() -> Path:
+    figure, axes = plt.subplots(1, 2, figsize=(12.0, 5.0))
+    control = analytical_control_points()
+    for axis, a, title in zip(axes, (CONTROL_A, MAIN_A), ("Контроль a=0", "Основной случай a=1")):
+        x_grid, y_grid, values, _ = _grid_values(a)
+        contour = axis.contourf(x_grid, y_grid, values, levels=28, cmap="viridis")
+        _plot_domain_boundary(axis)
+        if a == CONTROL_A:
+            axis.scatter(
+                [control["min"].x, control["max"].x],
+                [control["min"].y, control["max"].y],
+                marker="*",
+                s=90,
+                color="white",
+                edgecolor="black",
+                label="аналитические точки a=0",
+            )
+        axis.set_title(title)
+        axis.legend(loc="best", fontsize=8)
+        figure.colorbar(contour, ax=axis, label="$f_a$")
+    return _save_figure(figure, "figure_01_domain_and_control.png")
+
+
+def _figure_main_map(runs: list[dict[str, str]]) -> Path:
+    figure, axis = plt.subplots(figsize=(8.0, 6.0))
+    x_grid, y_grid, values, _ = _grid_values(MAIN_A)
+    contour = axis.contourf(x_grid, y_grid, values, levels=30, cmap="viridis")
+    _plot_domain_boundary(axis)
+    markers = {"SLSQP-C": "o", "DE-C": "s", "SLSQP-P": "^", "TPE-P": "D"}
+    styles = {"min": "-", "max": "--"}
+    for method, marker in markers.items():
+        for direction in ("min", "max"):
+            selected = [
+                row
+                for row in runs
+                if row["phase"] == "main"
+                and row["method"] == method
+                and row["direction"] == direction
+                and row["best_x"] != ""
+            ]
+            if not selected:
+                continue
+            axis.scatter(
+                [float(row["best_x"]) for row in selected],
+                [float(row["best_y"]) for row in selected],
+                marker=marker,
+                facecolors="none" if direction == "max" else "white",
+                edgecolors="black",
+                s=55,
+                label=f"{method}, {direction}",
+            )
+    axis.set_title("Результаты основного опыта на карте $f_1$")
+    axis.legend(fontsize=7, ncol=2)
+    figure.colorbar(contour, ax=axis, label="$f_1$")
+    return _save_figure(figure, "figure_02_main_results_map.png")
+
+
+def _figure_slsqp_traces(
+    evaluations: list[dict[str, str]], iterations: list[dict[str, str]]
+) -> Path:
+    figure, axes = plt.subplots(1, 2, figsize=(12.0, 5.0))
+    keys = (
+        "main_min_SLSQP-C_a1_rhonone_run1",
+        "main_min_SLSQP-P_a1_rho100_run1",
+    )
+    for key, axis in zip(keys, axes):
+        eval_rows = [row for row in evaluations if row["run_key"] == key]
+        iteration_rows = [row for row in iterations if row["run_key"] == key]
+        axis.plot(
+            [float(row["x"]) for row in eval_rows],
+            [float(row["y"]) for row in eval_rows],
+            color="0.65",
+            linestyle=":",
+            marker=".",
+            label="все вызовы f",
+        )
+        if iteration_rows:
+            axis.plot(
+                [float(row["x"]) for row in iteration_rows],
+                [float(row["y"]) for row in iteration_rows],
+                color="black",
+                linestyle="--",
+                marker="o",
+                label="callback-итерации SLSQP",
+            )
+        _plot_domain_boundary(axis)
+        axis.set_title(key.replace("_", " "))
+        axis.legend(fontsize=8)
+    return _save_figure(figure, "figure_03_evaluation_iteration_trace.png")
+
+
+def _best_curve(rows: list[dict[str, str]], direction: str) -> tuple[list[int], list[float | None]]:
+    ordered = sorted(rows, key=lambda row: int(row["eval_id"]))
+    best: float | None = None
+    evaluations: list[int] = []
+    values: list[float | None] = []
+    for row in ordered:
+        evaluations.append(int(row["eval_id"]))
+        if _as_bool(row["feasible"]):
+            current = float(row["f_raw"])
+            if best is None or (current < best if direction == "min" else current > best):
+                best = current
+        values.append(best)
+    return evaluations, values
+
+
+def _figure_convergence(evaluations: list[dict[str, str]], direction: str) -> Path:
+    figure, axis = plt.subplots(figsize=(9.0, 5.5))
+    line_styles = {"SLSQP-C": "-", "DE-C": "--", "SLSQP-P": "-.", "TPE-P": ":"}
+    for method in METHOD_NAMES:
+        rows_for_method = [
+            row
+            for row in evaluations
+            if row["phase"] == "main" and row["direction"] == direction and row["method"] == method
+        ]
+        run_keys = sorted({row["run_key"] for row in rows_for_method})
+        for run_index, run_key in enumerate(run_keys, start=1):
+            x_values, y_values = _best_curve(
+                [row for row in rows_for_method if row["run_key"] == run_key], direction
+            )
+            numeric_x = [x for x, y in zip(x_values, y_values) if y is not None]
+            numeric_y = [y for y in y_values if y is not None]
+            if numeric_x:
+                axis.plot(
+                    numeric_x,
+                    numeric_y,
+                    linestyle=line_styles[method],
+                    color=f"C{list(METHOD_NAMES).index(method)}",
+                    alpha=0.45,
+                    label=method if run_index == 1 else None,
+                )
+    axis.set_xlabel("Номер фактического вызова f")
+    axis.set_ylabel("Лучшее допустимое исходное f")
+    axis.set_title(f"Сходимость допустимого результата: {direction}")
+    axis.legend()
+    axis.grid(True, linestyle=":", linewidth=0.5)
+    return _save_figure(figure, f"figure_04_convergence_{direction}.png")
+
+
+def _figure_variability(runs: list[dict[str, str]]) -> Path:
+    figure, axes = plt.subplots(1, 2, figsize=(12.0, 5.0))
+    for axis, direction in zip(axes, ("min", "max")):
+        data: list[list[float]] = []
+        labels: list[str] = []
+        for method in METHOD_NAMES:
+            values = [
+                float(row["best_f_raw"])
+                for row in runs
+                if row["phase"] == "main"
+                and row["direction"] == direction
+                and row["method"] == method
+                and row["best_f_raw"] != ""
+            ]
+            data.append(values)
+            labels.append(method)
+        axis.boxplot(data, tick_labels=labels, patch_artist=False)
+        axis.set_title(f"Разброс пяти запусков: {direction}")
+        axis.set_ylabel("Исходное f лучшей допустимой точки")
+        axis.tick_params(axis="x", rotation=25)
+        axis.grid(True, axis="y", linestyle=":", linewidth=0.5)
+    return _save_figure(figure, "figure_05_run_variability.png")
+
+
+def _figure_rho(runs: list[dict[str, str]]) -> Path:
+    figure, axes = plt.subplots(2, 2, figsize=(11.0, 8.0))
+    for row_index, direction in enumerate(("min", "max")):
+        selected = [
+            row
+            for row in runs
+            if row["method"] == "SLSQP-P"
+            and row["direction"] == direction
+            and row["a"] == "1.0"
+        ]
+        for rho in (1.0, 10.0, 100.0):
+            rho_rows = [
+                row
+                for row in selected
+                if float(row["rho"]) == rho
+                or (rho == 100.0 and row["phase"] == "main" and float(row["rho"]) == rho)
+            ]
+            if not rho_rows:
+                continue
+            x_values = [rho] * len(rho_rows)
+            axes[row_index, 0].scatter(
+                x_values,
+                [float(row["recommendation_f_raw"]) for row in rho_rows],
+                marker="o",
+                facecolors="none" if rho != 100.0 else "black",
+                edgecolors="black",
+                label=f"rho={rho:g}",
+            )
+            axes[row_index, 1].scatter(
+                x_values,
+                [float(row["recommendation_violation"]) for row in rho_rows],
+                marker="o",
+                facecolors="none" if rho != 100.0 else "black",
+                edgecolors="black",
+                label=f"rho={rho:g}",
+            )
+        axes[row_index, 0].set_title(f"{direction}: рекомендация, исходное f")
+        axes[row_index, 1].set_title(f"{direction}: рекомендация, нарушение v")
+        for axis in axes[row_index]:
+            axis.set_xscale("log")
+            axis.set_xlabel("rho")
+            axis.grid(True, linestyle=":", linewidth=0.5)
+            axis.legend(fontsize=8)
+    axes[0, 0].set_ylabel("f")
+    axes[1, 0].set_ylabel("f")
+    axes[0, 1].set_ylabel("v")
+    axes[1, 1].set_ylabel("v")
+    return _save_figure(figure, "figure_06_penalty_sensitivity.png")
+
+
+def _figure_summary(runs: list[dict[str, str]]) -> Path:
+    figure, axes = plt.subplots(1, 2, figsize=(12.0, 5.0))
+    x_positions = np.arange(len(METHOD_NAMES))
+    width = 0.36
+    for index, direction in enumerate(("min", "max")):
+        fractions = []
+        costs = []
+        for method in METHOD_NAMES:
+            selected = [
+                row
+                for row in runs
+                if row["phase"] == "main" and row["direction"] == direction and row["method"] == method
+            ]
+            fractions.append(
+                sum(row["best_f_raw"] != "" for row in selected) / len(selected)
+                if selected
+                else 0.0
+            )
+            costs.append(np.mean([int(row["n_eval"]) for row in selected]) if selected else 0.0)
+        axes[0].bar(x_positions + (index - 0.5) * width, fractions, width, label=direction)
+        axes[1].bar(x_positions + (index - 0.5) * width, costs, width, label=direction)
+    axes[0].set_title("Доля запусков с допустимой точкой")
+    axes[0].set_ylabel("Доля")
+    axes[1].set_title("Средняя фактическая стоимость")
+    axes[1].set_ylabel("Среднее число вызовов f")
+    for axis in axes:
+        axis.set_xticks(x_positions, METHOD_NAMES, rotation=25)
+        axis.legend()
+        axis.grid(True, axis="y", linestyle=":", linewidth=0.5)
+    return _save_figure(figure, "figure_07_summary.png")
+
+
+def build_summary(runs: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Сформировать сводную таблицу из ``runs.csv`` без новых оценок f."""
+
+    groups: dict[tuple[str, str, str, str], list[dict[str, str]]] = {}
+    for row in runs:
+        key = (row["phase"], row["method"], row["direction"], row["rho"])
+        groups.setdefault(key, []).append(row)
+    summary: list[dict[str, Any]] = []
+    for (phase, method, direction, rho), rows in sorted(groups.items()):
+        values = [float(row["best_f_raw"]) for row in rows if row["best_f_raw"] != ""]
+        summary.append(
+            {
+                "phase": phase,
+                "method": method,
+                "direction": direction,
+                "rho": rho,
+                "run_count": len(rows),
+                "feasible_count": len(values),
+                "feasible_fraction": len(values) / len(rows),
+                "mean_n_eval": float(np.mean([int(row["n_eval"]) for row in rows])),
+                "mean_best_f_raw": float(np.mean(values)) if values else None,
+                "best_best_f_raw": (
+                    (min(values) if direction == "min" else max(values)) if values else None
+                ),
+            }
+        )
+    return summary
+
+
+def report_from_saved_results() -> list[Path]:
+    """Пересоздать сводку и семь рисунков только по сохранённым данным."""
+
+    evaluations, runs, iterations = load_saved_results()
+    summary = build_summary(runs)
+    _write_csv(
+        RESULTS_DIR / "summary.csv",
+        summary,
+        (
+            "phase",
+            "method",
+            "direction",
+            "rho",
+            "run_count",
+            "feasible_count",
+            "feasible_fraction",
+            "mean_n_eval",
+            "mean_best_f_raw",
+            "best_best_f_raw",
+        ),
+    )
+    generated = [
+        _figure_domain_and_control(),
+        _figure_main_map(runs),
+        _figure_slsqp_traces(evaluations, iterations),
+        _figure_convergence(evaluations, "min"),
+        _figure_convergence(evaluations, "max"),
+        _figure_variability(runs),
+        _figure_rho(runs),
+        _figure_summary(runs),
+    ]
+    print(f"Сводка сохранена: {RESULTS_DIR / 'summary.csv'}")
+    for path in generated:
+        print(f"Рисунок пересоздан: {path}")
+    return generated
+
+
 def objective_function(
     x: float | np.ndarray, y: float | np.ndarray, a: float = MAIN_A
 ) -> float | np.ndarray:
@@ -1047,7 +1421,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("check", "run"),
+        choices=("check", "run", "report"),
         nargs="?",
         default="check",
         help="команда лабораторной работы",
@@ -1060,6 +1434,8 @@ def main() -> None:
         print(f"Предварительная карта сохранена: {preliminary_map}")
     elif args.command == "run":
         run_all_experiments()
+    elif args.command == "report":
+        report_from_saved_results()
 
 
 if __name__ == "__main__":
