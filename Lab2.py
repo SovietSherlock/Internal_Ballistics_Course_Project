@@ -13,6 +13,7 @@ import json
 import platform
 import sys
 import time
+import textwrap
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -23,12 +24,17 @@ import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.font_manager import FontProperties, findfont
 
 
 ROOT_DIR = Path(__file__).resolve().parent
-LAB2_DIR = ROOT_DIR / "Lab_2"
+# В исходном курсовом проекте рядом с кодом лежит каталог источников Lab_2.
+# В переносимом архиве этот каталог не нужен: результаты находятся в корне.
+LAB2_DIR = ROOT_DIR / "Lab_2" if (ROOT_DIR / "Lab_2").is_dir() else ROOT_DIR
 RESULTS_DIR = LAB2_DIR / "results"
 FIGURES_DIR = LAB2_DIR / "figures"
+PDF_PATH = LAB2_DIR / "report.pdf"
 
 MAIN_A = 1.0
 CONTROL_A = 0.0
@@ -1131,7 +1137,133 @@ def report_from_saved_results() -> list[Path]:
     print(f"Сводка сохранена: {RESULTS_DIR / 'summary.csv'}")
     for path in generated:
         print(f"Рисунок пересоздан: {path}")
+    pdf_path = build_pdf_from_saved_results(summary, generated)
+    print(f"PDF пересоздан: {pdf_path}")
     return generated
+
+
+def _pdf_text_page(
+    pdf: PdfPages,
+    title: str,
+    paragraphs: Iterable[str],
+    page_number: int,
+    *,
+    show_page_number: bool = True,
+) -> None:
+    """Добавить текстовую страницу PDF fallback-сборки."""
+
+    figure = plt.figure(figsize=(8.27, 11.69))
+    try:
+        findfont("Times New Roman", fallback_to_default=False)
+        font_name = "Times New Roman"
+    except (ValueError, RuntimeError):
+        font_name = "DejaVu Sans"
+    title_font = FontProperties(family=font_name, size=16, weight="bold")
+    body_font = FontProperties(family=font_name, size=14)
+    figure.text(0.5, 0.94, title, ha="center", va="top", fontproperties=title_font)
+    y_position = 0.88
+    for paragraph in paragraphs:
+        for line in textwrap.wrap(paragraph, width=72) or [""]:
+            if y_position < 0.09:
+                break
+            figure.text(0.10, y_position, line, ha="left", va="top", fontproperties=body_font)
+            y_position -= 0.034
+        y_position -= 0.015
+    if show_page_number:
+        figure.text(0.5, 0.045, str(page_number), ha="center", va="center", fontproperties=body_font)
+    pdf.savefig(figure)
+    plt.close(figure)
+
+
+def _pdf_figure_page(pdf: PdfPages, path: Path, title: str, page_number: int) -> None:
+    """Добавить страницу PDF с одним созданным рисунком."""
+
+    figure = plt.figure(figsize=(8.27, 11.69))
+    axis = figure.add_axes((0.07, 0.12, 0.86, 0.78))
+    axis.imshow(plt.imread(path))
+    axis.axis("off")
+    figure.text(0.5, 0.95, title, ha="center", va="top", fontsize=14, weight="bold")
+    figure.text(0.5, 0.045, str(page_number), ha="center", va="center", fontsize=11)
+    pdf.savefig(figure)
+    plt.close(figure)
+
+
+def build_pdf_from_saved_results(
+    summary: list[dict[str, Any]], generated: list[Path]
+) -> Path:
+    """Собрать переносимый PDF из сохранённого отчётного текста и рисунков.
+
+    В окружении проекта нет Pandoc/XeLaTeX, поэтому используется локальный
+    Matplotlib PDF backend. Markdown остаётся нормативным исходником отчёта;
+    этот fallback не выполняет новый поиск и не обращается к сети.
+    """
+
+    PDF_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with PdfPages(PDF_PATH) as pdf:
+        _pdf_text_page(
+            pdf,
+            "ЛАБОРАТОРНАЯ РАБОТА № 2",
+            [
+                "Методы оптимизации: SciPy, Optuna и проверяемое использование LLM",
+                "Студент: Барышев Савва; группа СМ6-72",
+                "Преподаватель: Товарнов М. С.",
+                "Москва, 2026",
+            ],
+            1,
+            show_page_number=False,
+        )
+        _pdf_text_page(
+            pdf,
+            "1. Постановка и аналитический контроль",
+            [
+                "f_a(x,y)=x²+y²+a(2−cos(4x)−cos(4y)); основной случай a=1, контроль a=0.",
+                "Область: x≤2, y≤3, x+y≥0,5. Вершины: (−2,5;3), (2;3), (2;−1,5).",
+                "Область замкнута и ограничена, функция непрерывна, поэтому экстремумы существуют.",
+                "Для a=0: аналитический минимум (0,25;0,25), f=0,125; максимум (−2,5;3), f=15,25.",
+                "Градиент: (2x+4a sin(4x), 2y+4a sin(4y)). Численная проверка выполнена командой check.",
+            ],
+            2,
+        )
+        _pdf_figure_page(pdf, generated[0], "Рисунок 1 — Область и контрольные функции", 3)
+        _pdf_text_page(
+            pdf,
+            "2. Контракт и эксперимент",
+            [
+                "g1=(x−2)/4,5; g2=(y−3)/4,5; g3=(0,5−x−y)/9.",
+                "v=max(0,g1,g2,g3)≤10⁻⁶; P=sum(max(0,gi)²); F_s=s·f+rho·P.",
+                "Использованы SLSQP-C, DE-C, SLSQP-P и TPE-P. Бюджет каждого запуска B=600 фактических вызовов f.",
+                "Выполнено 68 независимых запусков: 40 основных, 20 с исследованием rho и 8 контрольных.",
+                "Рекомендация оптимизатора и лучшая допустимая точка по всей истории сохраняются отдельно.",
+            ],
+            4,
+        )
+        _pdf_figure_page(pdf, generated[1], "Рисунок 2 — Результаты основного опыта", 5)
+        _pdf_figure_page(pdf, generated[2], "Рисунок 3 — История вычислений и итераций", 6)
+        _pdf_figure_page(pdf, generated[3], "Рисунок 4 — Сходимость минимума", 7)
+        _pdf_figure_page(pdf, generated[4], "Рисунок 5 — Сходимость максимума", 8)
+        _pdf_figure_page(pdf, generated[5], "Рисунок 6 — Разброс запусков", 9)
+        _pdf_figure_page(pdf, generated[6], "Рисунок 7 — Чувствительность к штрафу", 10)
+        _pdf_figure_page(pdf, generated[7], "Рисунок 8 — Сводка методов", 11)
+        main_rows = [
+            row for row in summary if row["phase"] == "main" and row["rho"] in {None, "", 100.0, "100.0"}
+        ]
+        summary_lines = [
+            f"{row['direction']} {row['method']}: допустимые {row['feasible_count']}/{row['run_count']}, "
+            f"среднее n_eval={row['mean_n_eval']:.1f}, среднее best f={row['mean_best_f_raw']:.6f}"
+            for row in main_rows
+        ]
+        _pdf_text_page(
+            pdf,
+            "ЗАКЛЮЧЕНИЕ И ПРОВЕРЯЕМОЕ ИСПОЛЬЗОВАНИЕ LLM",
+            [
+                *summary_lines,
+                "Конечный штраф и success=True не доказывают допустимость или глобальность.",
+                "LLM использовалась для обсуждения аналитического контроля и дизайна budget guard; оба предложения проверены check и CSV-журналами.",
+                "Полный Markdown-исходник и фактический Lab2.py входят в комплект проекта.",
+            ],
+            12,
+        )
+    return PDF_PATH
 
 
 def objective_function(
