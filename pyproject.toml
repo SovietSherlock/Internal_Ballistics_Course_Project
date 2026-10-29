@@ -1,7 +1,7 @@
 [project]
 name = "internal-ballistics-course-project"
 version = "0.1.0"
-description = "Воспроизводимый прямой расчёт внутренней баллистики для варианта 17"
+description = "Воспроизводимый эксперимент по методам оптимизации для лабораторной работы № 2"
 readme = "README.md"
 authors = [
     { name = "Барышев Савва", email = "savvabaryshev@gmail.com" }
@@ -11,7 +11,6 @@ dependencies = [
     "matplotlib>=3.11.2",
     "numpy>=2.3.3",
     "optuna>=4.5.0",
-    "pyballistics==1.2.1",
     "scipy>=1.16.0",
 ]
 

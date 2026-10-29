@@ -109,8 +109,8 @@
     "matplotlib": "3.11.2"
   },
   "execution": {
-    "generated_at_utc": "2026-10-20T16:16:15Z",
-    "total_elapsed_s": 18.83337190002203,
+    "generated_at_utc": "2026-10-29T15:47:33Z",
+    "total_elapsed_s": 18.925136999983806,
     "evaluations_rows": 14709,
     "iterations_rows": 229,
     "runs_rows": 68

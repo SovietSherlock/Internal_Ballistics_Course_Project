@@ -164,6 +164,7 @@ class EvaluationBudget:
                 "x": metrics.x,
                 "y": metrics.y,
                 "f_raw": metrics.f_raw,
+                "signed_objective": metrics.objective,
                 "objective": optimized,
                 "g1": metrics.g1,
                 "g2": metrics.g2,
@@ -217,6 +218,7 @@ class OptimizerOutcome:
     stop_reason: str
     message: str
     elapsed_s: float
+    recommendation_source: str = "none"
 
 
 def _optimizer_value(metrics: PointMetrics, spec: RunSpec) -> float:
@@ -269,11 +271,12 @@ def _run_slsqp(spec: RunSpec, budget: EvaluationBudget) -> OptimizerOutcome:
         )
     except BudgetExceeded as error:
         return OptimizerOutcome(
-            recommendation=None,
+            recommendation=_recommendation_from_history(budget, spec),
             optimizer_success=False,
             stop_reason="budget_exhausted",
             message=str(error),
             elapsed_s=time.perf_counter() - started,
+            recommendation_source="best_observed_history",
         )
     except Exception as error:  # pragma: no cover - библиотечная граница
         return OptimizerOutcome(
@@ -284,19 +287,20 @@ def _run_slsqp(spec: RunSpec, budget: EvaluationBudget) -> OptimizerOutcome:
             elapsed_s=time.perf_counter() - started,
         )
 
-    recommendation = point_metrics(
-        float(result.x[0]),
-        float(result.x[1]),
-        spec.a,
-        spec.direction,
-        spec.rho or DEFAULT_RHO,
-    )
+    recommendation_record = _history_record_for_point(budget.records or [], result.x)
+    source = "optimizer_result_history"
+    if recommendation_record is None:
+        recommendation = _recommendation_from_history(budget, spec)
+        source = "best_observed_history"
+    else:
+        recommendation = metrics_from_record(recommendation_record, spec)
     return OptimizerOutcome(
         recommendation=recommendation,
         optimizer_success=bool(result.success),
         stop_reason="optimizer_finished" if result.success else "optimizer_failure",
         message=str(result.message),
         elapsed_s=time.perf_counter() - started,
+        recommendation_source=source,
     )
 
 
@@ -328,11 +332,12 @@ def _run_differential_evolution(
         )
     except BudgetExceeded as error:
         return OptimizerOutcome(
-            recommendation=None,
+            recommendation=_recommendation_from_history(budget, spec),
             optimizer_success=False,
             stop_reason="budget_exhausted",
             message=str(error),
             elapsed_s=time.perf_counter() - started,
+            recommendation_source="best_observed_history",
         )
     except Exception as error:  # pragma: no cover - библиотечная граница
         return OptimizerOutcome(
@@ -343,19 +348,20 @@ def _run_differential_evolution(
             elapsed_s=time.perf_counter() - started,
         )
 
-    recommendation = point_metrics(
-        float(result.x[0]),
-        float(result.x[1]),
-        spec.a,
-        spec.direction,
-        spec.rho or DEFAULT_RHO,
-    )
+    recommendation_record = _history_record_for_point(budget.records or [], result.x)
+    source = "optimizer_result_history"
+    if recommendation_record is None:
+        recommendation = _recommendation_from_history(budget, spec)
+        source = "best_observed_history"
+    else:
+        recommendation = metrics_from_record(recommendation_record, spec)
     return OptimizerOutcome(
         recommendation=recommendation,
         optimizer_success=bool(result.success),
         stop_reason="optimizer_finished" if result.success else "optimizer_failure",
         message=str(result.message),
         elapsed_s=time.perf_counter() - started,
+        recommendation_source=source,
     )
 
 
@@ -393,23 +399,27 @@ def _run_tpe(spec: RunSpec, budget: EvaluationBudget) -> OptimizerOutcome:
         )
     except BudgetExceeded as error:
         recommendation = None
+        source = "none"
         if study.trials and any(
             trial.state is optuna.trial.TrialState.COMPLETE for trial in study.trials
         ):
             best = study.best_params
-            recommendation = point_metrics(
-                float(best["x"]),
-                float(best["y"]),
-                spec.a,
-                spec.direction,
-                spec.rho or DEFAULT_RHO,
+            recommendation_record = _history_record_for_point(
+                budget.records or [], (best["x"], best["y"])
             )
+            if recommendation_record is not None:
+                recommendation = metrics_from_record(recommendation_record, spec)
+                source = "best_trial_history"
+        if recommendation is None:
+            recommendation = _recommendation_from_history(budget, spec)
+            source = "best_observed_history"
         return OptimizerOutcome(
             recommendation=recommendation,
             optimizer_success=False,
             stop_reason="budget_exhausted",
             message=str(error),
             elapsed_s=time.perf_counter() - started,
+            recommendation_source=source,
         )
     except Exception as error:  # pragma: no cover - библиотечная граница
         return OptimizerOutcome(
@@ -421,19 +431,22 @@ def _run_tpe(spec: RunSpec, budget: EvaluationBudget) -> OptimizerOutcome:
         )
 
     best = study.best_params
-    recommendation = point_metrics(
-        float(best["x"]),
-        float(best["y"]),
-        spec.a,
-        spec.direction,
-        spec.rho or DEFAULT_RHO,
+    recommendation_record = _history_record_for_point(
+        budget.records or [], (best["x"], best["y"])
     )
+    source = "best_trial_history"
+    if recommendation_record is None:
+        recommendation = _recommendation_from_history(budget, spec)
+        source = "best_observed_history"
+    else:
+        recommendation = metrics_from_record(recommendation_record, spec)
     return OptimizerOutcome(
         recommendation=recommendation,
         optimizer_success=True,
         stop_reason="optimizer_finished",
         message="TPE завершил заданное число trials",
         elapsed_s=time.perf_counter() - started,
+        recommendation_source=source,
     )
 
 
@@ -465,6 +478,7 @@ EVALUATION_FIELDS = (
     "x",
     "y",
     "f_raw",
+    "signed_objective",
     "objective",
     "g1",
     "g2",
@@ -491,6 +505,7 @@ RUN_FIELDS = (
     "elapsed_s",
     "stop_reason",
     "optimizer_success",
+    "recommendation_source",
     "message",
     "recommendation_x",
     "recommendation_y",
@@ -676,17 +691,7 @@ def _run_row(
     """Собрать агрегированную запись ``runs.csv``."""
 
     best_record = best_feasible_record(budget.records or [], spec.direction)
-    best_metrics = (
-        point_metrics(
-            float(best_record["x"]),
-            float(best_record["y"]),
-            spec.a,
-            spec.direction,
-            spec.rho or DEFAULT_RHO,
-        )
-        if best_record is not None
-        else None
-    )
+    best_metrics = metrics_from_record(best_record, spec) if best_record is not None else None
     row: dict[str, Any] = {
         "run_key": spec.run_key,
         "phase": spec.phase,
@@ -703,6 +708,7 @@ def _run_row(
         "elapsed_s": outcome.elapsed_s,
         "stop_reason": outcome.stop_reason,
         "optimizer_success": outcome.optimizer_success,
+        "recommendation_source": outcome.recommendation_source,
         "message": outcome.message,
         "best_eval_id": best_record["eval_id"] if best_record is not None else None,
     }
@@ -1383,6 +1389,66 @@ def point_metrics(
         feasible=point_violation <= FEASIBILITY_TOLERANCE,
         penalized_objective=signed + rho * point_penalty,
     )
+
+
+def _history_record_for_point(
+    records: Iterable[dict[str, Any]], point: Iterable[float], tolerance: float = 1.0e-12
+) -> dict[str, Any] | None:
+    """Найти уже записанную оценку, не вызывая исходную функцию повторно."""
+
+    coordinates = np.asarray(tuple(point), dtype=float)
+    for record in reversed(list(records)):
+        recorded = np.asarray([float(record["x"]), float(record["y"])])
+        if np.allclose(recorded, coordinates, rtol=0.0, atol=tolerance):
+            return record
+    return None
+
+
+def metrics_from_record(record: dict[str, Any], spec: RunSpec) -> PointMetrics:
+    """Восстановить метрики из журнала без нового вычисления ``f``.
+
+    Поле ``f_raw`` и все ограничения берутся из существующей записи
+    ``EvaluationBudget``. Это диагностическая финализация рекомендации, а не
+    дополнительная оценка и не часть бюджета поиска.
+    """
+
+    feasible_value = record["feasible"]
+    feasible = (
+        feasible_value
+        if isinstance(feasible_value, bool)
+        else str(feasible_value).lower() == "true"
+    )
+    signed = record.get("signed_objective")
+    signed_value = (
+        float(signed)
+        if signed not in {None, ""}
+        else objective_sign(spec.direction) * float(record["f_raw"])
+    )
+    return PointMetrics(
+        x=float(record["x"]),
+        y=float(record["y"]),
+        f_raw=float(record["f_raw"]),
+        objective=signed_value,
+        g1=float(record["g1"]),
+        g2=float(record["g2"]),
+        g3=float(record["g3"]),
+        violation=float(record["violation"]),
+        penalty=float(record["penalty"]),
+        feasible=feasible,
+        penalized_objective=float(record["objective"]),
+    )
+
+
+def _recommendation_from_history(
+    budget: EvaluationBudget, spec: RunSpec
+) -> PointMetrics | None:
+    """Взять лучший завершённый incumbent из истории без нового вызова ``f``."""
+
+    records = budget.records or []
+    if not records:
+        return None
+    record = min(records, key=lambda item: float(item["objective"]))
+    return metrics_from_record(record, spec)
 
 
 def best_feasible_record(
