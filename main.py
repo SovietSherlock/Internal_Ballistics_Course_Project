@@ -8,11 +8,11 @@ from importlib.metadata import version
 from math import pi
 from numbers import Number
 from pathlib import Path
+import sys
 from typing import Any
 
 import matplotlib
 import numpy as np
-from pyballistics import ozvb_lagrange
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -243,6 +243,8 @@ def run_model_safely(
     input_data: BallisticInput, *, velocity_stop_m_s: float | None = None
 ) -> ModelRun:
     """Безопасно вызвать модель и преобразовать любую ошибку в ``ModelRun``."""
+
+    from pyballistics import ozvb_lagrange
 
     options = build_model_options(input_data, velocity_stop_m_s=velocity_stop_m_s)
     try:
@@ -1358,6 +1360,12 @@ def create_figures(
 
 def main() -> None:
     """Рассчитать и вывести основной и доказательный набор точек."""
+
+    if len(sys.argv) > 1:
+        from Lab2 import main as lab2_main
+
+        lab2_main()
+        return
 
     print(f"pyballistics {version('pyballistics')}")
     verify_penalty_properties()
