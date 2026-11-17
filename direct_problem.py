@@ -871,6 +871,7 @@ def _save_graphs(graphs_dir: Path, layers: list[dict[str, Any]], powder_count: i
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import MultipleLocator
 
     times_ms = np.asarray([layer["t"] for layer in layers]) * 1e3
     position = np.asarray([layer["x"][-1] for layer in layers])
@@ -959,13 +960,16 @@ def _save_graphs(graphs_dir: Path, layers: list[dict[str, Any]], powder_count: i
         pressure_axis.set_ylim(0, 300)
         velocity_axis.set_ylim(0, 1000)
         position_axis.set_ylim(0, 10)
+        pressure_axis.yaxis.set_major_locator(MultipleLocator(30))
+        velocity_axis.yaxis.set_major_locator(MultipleLocator(100))
+        position_axis.yaxis.set_major_locator(MultipleLocator(1))
         pressure_axis.set_xlabel("Время, мс")
         pressure_axis.set_ylabel("p, МПа", color=REFERENCE_ORANGE)
         velocity_axis.set_ylabel(r"$\upsilon_p$, м/с", color=REFERENCE_GREEN)
         position_axis.set_ylabel(r"$x_p$, м", color=REFERENCE_BLUE)
-        pressure_axis.tick_params(axis="y", colors=REFERENCE_ORANGE)
-        velocity_axis.tick_params(axis="y", colors=REFERENCE_GREEN)
-        position_axis.tick_params(axis="y", colors=REFERENCE_BLUE)
+        pressure_axis.tick_params(axis="y", color=REFERENCE_ORANGE, labelcolor="black")
+        velocity_axis.tick_params(axis="y", color=REFERENCE_GREEN, labelcolor="black")
+        position_axis.tick_params(axis="y", color=REFERENCE_BLUE, labelcolor="black")
         handles = [pressure_line, breech_line, velocity_line, position_line, *marker_lines]
         labels = [r"$p_p(t)$", r"$p_b(t)$", r"$\upsilon_p(t)$", r"$x_p(t)$", *marker_labels]
         pressure_axis.legend(handles, labels, loc="upper left", framealpha=0.9)
