@@ -2,3 +2,16 @@ TODO.md
 LAB_TODO.md
 CP_todo.md
 draft_report.md
+
+# Локальные артефакты выполнения и кэш Python.
+__pycache__/
+Results/Direct problem/Graphs/*.png
+Results/Direct problem/Other/direct_input.json
+Results/Direct problem/Other/direct_layers.json.gz
+Results/Direct problem/Other/direct_layers.npz
+Results/Direct problem/Other/direct_result.json
+Results/Direct problem/Other/direct_run.log
+Results/Direct problem/Other/run_metadata.json
+Results/Direct problem/Tables/direct_layers.csv
+Results/Direct problem/Tables/direct_summary.csv
+Results/Direct problem/Tables/reference_comparison.csv
