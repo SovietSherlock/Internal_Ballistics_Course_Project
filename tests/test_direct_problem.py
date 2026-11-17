@@ -35,10 +35,13 @@ class DirectProblemTests(unittest.TestCase):
         self.assertGreater(self.result.summary["final_velocity_m_s"], 700.0)
 
     def test_reference_comparison_has_no_failed_rows(self) -> None:
-        reference = Path("Results/Direct problem/Tables/reference_test_results.csv")
+        reference = Path("Results/Direct problem/Tables/Test/reference_test_results.csv")
         comparison = compare_with_reference(self.result, reference)
         self.assertGreaterEqual(len(comparison), 10)
-        self.assertTrue(all(row["within_tolerance"] for row in comparison))
+        self.assertTrue(all(row["Допуск пройден"] == "Да" for row in comparison))
+        self.assertEqual(comparison[0]["Характеристика"], "Дульная скорость, м/с")
+        self.assertEqual(comparison[0]["Ожидаемое значение (1-D)"], "787.15")
+        self.assertEqual(comparison[0]["Расчётное значение"], "787.09")
 
     def test_invalid_input_is_controlled(self) -> None:
         invalid = DirectProblemInput(

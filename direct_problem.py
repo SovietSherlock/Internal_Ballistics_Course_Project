@@ -25,9 +25,30 @@ from pyballistics import get_db_powder, get_full_options, ozvb_lagrange
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_RESULTS_ROOT = PROJECT_ROOT / "Results" / "Direct problem"
-REFERENCE_RESULTS_PATH = DEFAULT_RESULTS_ROOT / "Tables" / "reference_test_results.csv"
+TEST_RESULTS_DIRECTORY = "Test"
+REFERENCE_RESULTS_PATH = (
+    DEFAULT_RESULTS_ROOT / "Tables" / TEST_RESULTS_DIRECTORY / "reference_test_results.csv"
+)
 GRAVITY = 9.80665
 SUPPORTED_STOP_CONDITIONS = frozenset({"t_max", "steps_max", "v_p", "x_p", "p_max"})
+REFERENCE_ORANGE = "#f0a17c"
+REFERENCE_GREEN = "#18a95c"
+REFERENCE_BLUE = "#2f5393"
+REFERENCE_GRID = "#b7b7b7"
+REFERENCE_GRAPH_STYLE = {
+    "font.family": "Times New Roman",
+    "font.size": 11,
+    "axes.labelsize": 12,
+    "axes.titlesize": 12,
+    "xtick.labelsize": 10,
+    "ytick.labelsize": 10,
+    "legend.fontsize": 10,
+    "axes.grid": True,
+    "grid.color": REFERENCE_GRID,
+    "grid.linewidth": 0.8,
+    "grid.linestyle": "-",
+    "axes.axisbelow": True,
+}
 
 
 @dataclass(frozen=True)
@@ -467,8 +488,9 @@ def save_direct_result(
     output_root: Path = DEFAULT_RESULTS_ROOT,
 ) -> Path:
     """Сохранить таблицы, графики, JSON и диагностику прямого расчёта."""
-    graphs_dir = output_root / "Graphs"
-    tables_dir = output_root / "Tables"
+    case_directory = TEST_RESULTS_DIRECTORY if data.label == "reference_test_pages_84_85" else None
+    graphs_dir = output_root / "Graphs" / case_directory if case_directory else output_root / "Graphs"
+    tables_dir = output_root / "Tables" / case_directory if case_directory else output_root / "Tables"
     other_dir = output_root / "Other"
     for directory in (graphs_dir, tables_dir, other_dir):
         directory.mkdir(parents=True, exist_ok=True)
@@ -534,17 +556,18 @@ def compare_with_reference(
             key = reference["comparison_key"]
             actual = _nested_value(result.summary, key)
             expected = float(expected_text)
+            decimals = _decimal_places(expected_text)
             actual_float = _as_float(actual)
             if actual_float is None:
                 rows.append(
                     {
-                        "characteristic": reference["characteristic"],
-                        "comparison_key": key,
-                        "expected": expected,
-                        "actual": "",
-                        "absolute_error": "",
-                        "relative_error": "",
-                        "within_tolerance": False,
+                        "Характеристика": reference["characteristic"],
+                        "Код характеристики": key,
+                        "Ожидаемое значение (1-D)": _format_decimal(expected, decimals),
+                        "Расчётное значение": "",
+                        "Абсолютное отклонение": "",
+                        "Относительное отклонение": "",
+                        "Допуск пройден": "Нет",
                     }
                 )
                 continue
@@ -552,16 +575,16 @@ def compare_with_reference(
             relative_error = absolute_error / max(abs(expected), 1e-12)
             rows.append(
                 {
-                    "characteristic": reference["characteristic"],
-                    "comparison_key": key,
-                    "expected": expected,
-                    "actual": actual_float,
-                    "absolute_error": absolute_error,
-                    "relative_error": relative_error,
-                    "within_tolerance": (
+                    "Характеристика": reference["characteristic"],
+                    "Код характеристики": key,
+                    "Ожидаемое значение (1-D)": _format_decimal(expected, decimals),
+                    "Расчётное значение": _format_decimal(actual_float, decimals),
+                    "Абсолютное отклонение": _format_decimal(absolute_error, decimals),
+                    "Относительное отклонение": f"{relative_error:.6f}",
+                    "Допуск пройден": "Да" if (
                         absolute_error <= absolute_tolerance
                         or relative_error <= relative_tolerance
-                    ),
+                    ) else "Нет",
                 }
             )
     return rows
@@ -697,6 +720,20 @@ def _as_float(value: Any) -> float | None:
     return converted if math.isfinite(converted) else None
 
 
+def _decimal_places(value: str) -> int:
+    """Определить число знаков после запятой в референсной записи."""
+    normalized = value.strip().lower()
+    if "e" in normalized:
+        mantissa, exponent = normalized.split("e", maxsplit=1)
+        return max(0, len(mantissa.split(".", maxsplit=1)[1]) - int(exponent)) if "." in mantissa else 0
+    return len(normalized.split(".", maxsplit=1)[1]) if "." in normalized else 0
+
+
+def _format_decimal(value: float, decimals: int) -> str:
+    """Отформатировать значение с точностью таблицы методички."""
+    return f"{value:.{decimals}f}"
+
+
 def _json_value(value: Any) -> Any:
     """Рекурсивно преобразовать numpy-типы в JSON-совместимые значения."""
     if isinstance(value, np.ndarray):
@@ -829,7 +866,7 @@ def _write_layers_npz(path: Path, layers: list[dict[str, Any]]) -> None:
 
 
 def _save_graphs(graphs_dir: Path, layers: list[dict[str, Any]], powder_count: int) -> None:
-    """Построить чёрно-белые графики основных характеристик."""
+    """Построить графики в стиле референсных рисунков методички."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -844,61 +881,161 @@ def _save_graphs(graphs_dir: Path, layers: list[dict[str, Any]], powder_count: i
     temperature = np.asarray([np.mean(layer["T"]) for layer in layers])
     wall_temperature = np.asarray([np.mean(layer["T_w"]) for layer in layers])
 
-    figure, axis = plt.subplots(figsize=(9, 5.5))
-    axis.plot(times_ms, pressure_mean, "k-", label="Среднее давление")
-    axis.plot(times_ms, pressure_projectile, "k--", label="Давление у снаряда")
-    axis.plot(times_ms, pressure_breech, "k:", label="Давление у дна ствола")
-    axis.set_xlabel("Время, мс")
-    axis.set_ylabel("Давление, МПа")
-    axis.grid(True, linestyle=":")
-    axis.legend()
-    figure.tight_layout()
-    figure.savefig(graphs_dir / "pressure_vs_time.png", dpi=160)
-    plt.close(figure)
+    with plt.rc_context(REFERENCE_GRAPH_STYLE):
+        figure, pressure_axis = plt.subplots(figsize=(9, 5.5))
+        pressure_line, = pressure_axis.plot(
+            times_ms,
+            pressure_projectile,
+            color=REFERENCE_ORANGE,
+            linewidth=2.0,
+            label=r"$p_p(t)$",
+        )
+        breech_line, = pressure_axis.plot(
+            times_ms,
+            pressure_breech,
+            color=REFERENCE_ORANGE,
+            linestyle="--",
+            linewidth=2.0,
+            label=r"$p_b(t)$",
+        )
+        velocity_axis = pressure_axis.twinx()
+        position_axis = pressure_axis.twinx()
+        position_axis.spines["right"].set_position(("outward", 52))
+        velocity_line, = velocity_axis.plot(
+            times_ms,
+            velocity,
+            color=REFERENCE_GREEN,
+            linewidth=2.0,
+            label=r"$\upsilon_p(t)$",
+        )
+        position_line, = position_axis.plot(
+            times_ms,
+            position,
+            color=REFERENCE_BLUE,
+            linewidth=2.0,
+            label=r"$x_p(t)$",
+        )
 
-    figure, velocity_axis = plt.subplots(figsize=(9, 5.5))
-    position_axis = velocity_axis.twinx()
-    velocity_axis.plot(times_ms, velocity, "k-", label="Скорость снаряда")
-    position_axis.plot(times_ms, position, "k--", label="Положение снаряда")
-    velocity_axis.set_xlabel("Время, мс")
-    velocity_axis.set_ylabel("Скорость, м/с")
-    position_axis.set_ylabel("Положение, м")
-    velocity_axis.grid(True, linestyle=":")
-    figure.tight_layout()
-    figure.savefig(graphs_dir / "motion_vs_time.png", dpi=160)
-    plt.close(figure)
+        marker_lines: list[Any] = []
+        marker_labels: list[str] = []
+        for index in range(1, powder_count + 1):
+            z_projectile = np.asarray(
+                [layer[f"z_{index}"][-1] for layer in layers], dtype=float
+            )
+            psi_projectile = np.asarray(
+                [layer[f"psi_{index}"][-1] for layer in layers], dtype=float
+            )
+            z_breech = np.asarray(
+                [layer[f"z_{index}"][0] for layer in layers], dtype=float
+            )
+            psi_breech = np.asarray(
+                [layer[f"psi_{index}"][0] for layer in layers], dtype=float
+            )
+            events = (
+                (z_projectile, pressure_projectile, "^", "распад пороха\n(дно снаряда)"),
+                (psi_projectile, pressure_projectile, "o", "сгорание пороха\n(дно снаряда)"),
+                (z_breech, pressure_breech, "D", "распад пороха\n(дно канала)"),
+                (psi_breech, pressure_breech, "s", "сгорание пороха\n(дно канала)"),
+            )
+            for values, pressure, marker, label in events:
+                event_index = _first_index(values >= 1.0)
+                if event_index is None:
+                    continue
+                marker_line, = pressure_axis.plot(
+                    times_ms[event_index],
+                    pressure[event_index],
+                    marker=marker,
+                    linestyle="None",
+                    color=REFERENCE_ORANGE,
+                    markerfacecolor=REFERENCE_ORANGE,
+                    markeredgecolor=REFERENCE_ORANGE,
+                    markersize=7,
+                    label=label,
+                )
+                marker_lines.append(marker_line)
+                marker_labels.append(label)
 
-    figure, axis = plt.subplots(figsize=(9, 5.5))
-    for index in range(1, powder_count + 1):
+        pressure_axis.set_xlim(-0.5, 19.0)
+        pressure_axis.set_ylim(0, 300)
+        velocity_axis.set_ylim(0, 1000)
+        position_axis.set_ylim(0, 10)
+        pressure_axis.set_xlabel("Время, мс")
+        pressure_axis.set_ylabel("p, МПа", color=REFERENCE_ORANGE)
+        velocity_axis.set_ylabel(r"$\upsilon_p$, м/с", color=REFERENCE_GREEN)
+        position_axis.set_ylabel(r"$x_p$, м", color=REFERENCE_BLUE)
+        pressure_axis.tick_params(axis="y", colors=REFERENCE_ORANGE)
+        velocity_axis.tick_params(axis="y", colors=REFERENCE_GREEN)
+        position_axis.tick_params(axis="y", colors=REFERENCE_BLUE)
+        handles = [pressure_line, breech_line, velocity_line, position_line, *marker_lines]
+        labels = [r"$p_p(t)$", r"$p_b(t)$", r"$\upsilon_p(t)$", r"$x_p(t)$", *marker_labels]
+        pressure_axis.legend(handles, labels, loc="upper left", framealpha=0.9)
+        figure.tight_layout()
+        figure.savefig(graphs_dir / "pressure_vs_time.png", dpi=160)
+        plt.close(figure)
+
+        figure, velocity_axis = plt.subplots(figsize=(9, 5.5))
+        position_axis = velocity_axis.twinx()
+        velocity_axis.plot(
+            times_ms, velocity, color=REFERENCE_GREEN, linewidth=2.0, label=r"$\upsilon_p(t)$"
+        )
+        position_axis.plot(
+            times_ms, position, color=REFERENCE_BLUE, linewidth=2.0, label=r"$x_p(t)$"
+        )
+        velocity_axis.set_xlim(-0.5, 19.0)
+        velocity_axis.set_ylim(0, 1000)
+        position_axis.set_ylim(0, 10)
+        velocity_axis.set_xlabel("Время, мс")
+        velocity_axis.set_ylabel(r"$\upsilon_p$, м/с", color=REFERENCE_GREEN)
+        position_axis.set_ylabel(r"$x_p$, м", color=REFERENCE_BLUE)
+        velocity_axis.tick_params(axis="y", colors=REFERENCE_GREEN)
+        position_axis.tick_params(axis="y", colors=REFERENCE_BLUE)
+        velocity_axis.legend(loc="upper left", framealpha=0.9)
+        position_axis.legend(loc="upper right", framealpha=0.9)
+        figure.tight_layout()
+        figure.savefig(graphs_dir / "motion_vs_time.png", dpi=160)
+        plt.close(figure)
+
+        figure, axis = plt.subplots(figsize=(9, 5.5))
+        for index in range(1, powder_count + 1):
+            axis.plot(
+                times_ms,
+                [layer[f"psi_{index}"][-1] for layer in layers],
+                color=REFERENCE_ORANGE,
+                linestyle="-",
+                label=f"Сгорание пороха (дно снаряда), {index}",
+            )
+            axis.plot(
+                times_ms,
+                [layer[f"psi_{index}"][0] for layer in layers],
+                color=REFERENCE_ORANGE,
+                linestyle="--",
+                label=f"Сгорание пороха (дно канала), {index}",
+            )
+        axis.axhline(1.0, color=REFERENCE_GRID, linestyle="--", linewidth=0.8)
+        axis.set_xlim(-0.5, 19.0)
+        axis.set_ylim(bottom=0)
+        axis.set_xlabel("Время, мс")
+        axis.set_ylabel("Полнота сгорания, безразмерная", color=REFERENCE_ORANGE)
+        axis.tick_params(axis="y", colors=REFERENCE_ORANGE)
+        axis.legend(loc="upper left", framealpha=0.9)
+        figure.tight_layout()
+        figure.savefig(graphs_dir / "burn_fraction_vs_time.png", dpi=160)
+        plt.close(figure)
+
+        figure, axis = plt.subplots(figsize=(9, 5.5))
+        axis.plot(times_ms, temperature, color=REFERENCE_ORANGE, linewidth=2.0, label="Газ")
         axis.plot(
             times_ms,
-            [layer[f"psi_{index}"][-1] for layer in layers],
-            linestyle="-" if index % 2 else "--",
-            label=f"Полнота сгорания у снаряда, порох {index}",
+            wall_temperature,
+            color=REFERENCE_BLUE,
+            linewidth=2.0,
+            linestyle="--",
+            label="Стенка ствола",
         )
-        axis.plot(
-            times_ms,
-            [layer[f"psi_{index}"][0] for layer in layers],
-            linestyle=":" if index % 2 else "-.",
-            label=f"Полнота сгорания у дна, порох {index}",
-        )
-    axis.axhline(1.0, color="k", linestyle="--", linewidth=0.8)
-    axis.set_xlabel("Время, мс")
-    axis.set_ylabel("Относительная полнота сгорания, безразмерная")
-    axis.set_ylim(bottom=0)
-    axis.grid(True, linestyle=":")
-    axis.legend(fontsize=8)
-    figure.tight_layout()
-    figure.savefig(graphs_dir / "burn_fraction_vs_time.png", dpi=160)
-    plt.close(figure)
-
-    figure, axis = plt.subplots(figsize=(9, 5.5))
-    axis.plot(times_ms, temperature, "k-", label="Газ")
-    axis.plot(times_ms, wall_temperature, "k--", label="Стенка ствола")
-    axis.set_xlabel("Время, мс")
-    axis.set_ylabel("Температура, К")
-    axis.grid(True, linestyle=":")
-    axis.legend()
-    figure.tight_layout()
-    figure.savefig(graphs_dir / "temperature_vs_time.png", dpi=160)
-    plt.close(figure)
+        axis.set_xlim(-0.5, 19.0)
+        axis.set_xlabel("Время, мс")
+        axis.set_ylabel("Температура, К")
+        axis.legend(loc="best", framealpha=0.9)
+        figure.tight_layout()
+        figure.savefig(graphs_dir / "temperature_vs_time.png", dpi=160)
+        plt.close(figure)

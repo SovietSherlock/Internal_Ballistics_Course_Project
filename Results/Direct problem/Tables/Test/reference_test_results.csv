@@ -1,0 +1,15 @@
+characteristic,unit,zero_dimensional,one_dimensional,source_page,comparison_key
+"Дульная скорость, м/с",м/с,786.19,787.15,84,final_velocity_m_s
+"Максимальное среднебаллистическое давление, МПа",МПа,271.25,271.23,84,max_mean_pressure_mpa
+"Дульное среднебаллистическое давление, МПа",МПа,64.44,64.47,84,muzzle_mean_pressure_mpa
+"Время начала движения снаряда, мс",мс,5.747,5.786,85,time_start_movement_ms
+"Время достижения максимального среднебаллистического давления, мс",мс,11.756,11.779,85,time_max_mean_pressure_ms
+"Максимальное давление на дно снаряда, МПа",МПа,-,273.43,85,max_projectile_pressure_mpa
+"Максимальное давление на дно канала ствола, МПа",МПа,-,277.37,85,max_breech_pressure_mpa
+"Время вылета снаряда, мс",мс,18.424,18.459,85,final_time_ms
+"Максимальное ускорение снаряда, в ед. g",g,11224,12165,85,max_acceleration_g
+"Время распада пороха (у дна снаряда), мс",мс,12.449,12.802,85,powder_metrics.powder_1.z_1_time_projectile_ms
+"Время распада пороха у дна канала ствола, мс",мс,-,12.369,85,powder_metrics.powder_1.z_1_time_breech_ms
+"Время полного сгорания пороха (у дна снаряда), мс",мс,15.843,17.188,85,powder_metrics.powder_1.psi_1_time_projectile_ms
+"Время полного сгорания пороха у дна канала ствола, мс",мс,-,15.406,85,powder_metrics.powder_1.psi_1_time_breech_ms
+"Положение снаряда в момент полного сгорания пороха, м",м,3.144,4.022,85,position_at_full_burn_projectile_m
