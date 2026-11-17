@@ -2,5 +2,8 @@
   "markdown-preview-enhanced.previewColorScheme": "selectedPreviewTheme",
   "markdown-preview-enhanced.previewTheme": "github-dark.css",
   "markdown-preview-enhanced.codeBlockTheme": "github-dark.css",
-  "markdown-preview-enhanced.mermaidTheme": "dark"
+  "markdown-preview-enhanced.mermaidTheme": "dark",
+  "workbench.editorAssociations": {
+    "*.csv": "gc-excelviewer-csv-editor"
+  }
 }
