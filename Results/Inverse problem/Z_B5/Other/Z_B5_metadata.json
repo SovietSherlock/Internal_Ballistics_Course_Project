@@ -1,0 +1,94 @@
+{
+  "criterion": "Z_B5",
+  "formula": "(l_m_minus50 - l_m_plus50) / l_m_plus20",
+  "temperatures_C": [
+    -50.0,
+    20.0,
+    50.0
+  ],
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python_version": "3.14.7 (tags/v3.14.7:823f032, Aug  5 2026, 10:51:32) [MSC v.1944 64 bit (AMD64)]",
+  "config": {
+    "Delta_range_kg_m3": [
+      200.0,
+      850.0
+    ],
+    "Delta_step_kg_m3": 25.0,
+    "Delta_values_kg_m3": [
+      200.0,
+      225.0,
+      250.0,
+      275.0,
+      300.0,
+      325.0,
+      350.0,
+      375.0,
+      400.0,
+      425.0,
+      450.0,
+      475.0,
+      500.0,
+      525.0,
+      550.0,
+      575.0,
+      600.0,
+      625.0,
+      650.0,
+      675.0,
+      700.0,
+      725.0,
+      750.0,
+      775.0,
+      800.0,
+      825.0,
+      850.0
+    ],
+    "omega_over_q_range": [
+      0.15,
+      0.5
+    ],
+    "omega_over_q_step": 0.025,
+    "omega_over_q_values": [
+      0.15,
+      0.175,
+      0.2,
+      0.225,
+      0.25,
+      0.275,
+      0.3,
+      0.325,
+      0.35,
+      0.375,
+      0.4,
+      0.425,
+      0.45,
+      0.475,
+      0.5
+    ],
+    "alpha_range": [
+      0.0,
+      1.0
+    ],
+    "alpha_step": 0.002,
+    "alpha_final_step": 0.002,
+    "temperatures_K": [
+      293.15,
+      323.15
+    ],
+    "workers": 16,
+    "seed": 17,
+    "population_size": 16,
+    "generations": 40,
+    "DE_F": 0.6,
+    "DE_CR": 0.8,
+    "stall_generations": 8,
+    "n_cells": 300,
+    "CFL": 0.9,
+    "dt_s": 1e-06,
+    "integration_method": "rk4",
+    "screening_n_cells": 120,
+    "screening_dt_s": 2e-06
+  },
+  "cache_size": 29498,
+  "execution_time_s": 947.4837486000033
+}

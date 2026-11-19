@@ -1,0 +1,11 @@
+criterion=Z_B5
+temperatures_C=(-50.0, 20.0, 50.0)
+screening_count=102
+top_powders=25
+single_results=25
+fast_pairs=50
+final_pairs=10
+fast_triplets=50
+final_triplets=10
+cache_size=29498
+execution_time_s=947.4837486000033
