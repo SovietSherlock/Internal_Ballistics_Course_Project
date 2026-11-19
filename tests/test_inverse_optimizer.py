@@ -33,7 +33,12 @@ def synthetic_point(alpha: float, W_pm: float, feasible: bool = True) -> Mixture
         metrics={
             "p_max_plus20_mpa": 200.0,
             "p_muzzle_plus50_mpa": 50.0,
+            "v_mz_plus20_m_s": 700.0,
+            "v_mz_plus50_m_s": 710.0,
             "l_m_plus20_m": 3.0,
+            "l_m_plus50_m": 3.1,
+            "p_m_max_plus20_mpa": 200.0,
+            "p_m_max_plus50_mpa": 210.0,
             "eta_e_plus20": 0.3,
             "W_pm_plus20_m3": W_pm,
         },
@@ -322,6 +327,8 @@ class InverseOptimizerTests(unittest.TestCase):
         )
         summary_table = format_final_summary_table(summary_rows)
         self.assertIn("Финальная сводная таблица", summary_table)
+        self.assertIn("v_mz +20, м/с", summary_table)
+        self.assertIn("p_m_max +50, МПа", summary_table)
         self.assertIn("W_pm, м³", summary_table)
 
 

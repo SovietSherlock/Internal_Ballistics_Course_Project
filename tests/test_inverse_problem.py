@@ -10,6 +10,7 @@ from inverse_problem import (
     build_mixture_input,
     calculate_relative_effects,
     determine_thresholds,
+    evaluate_composition,
     estimate_max_effective_components,
     generate_alpha_grid,
     generate_composition_grid,
@@ -108,6 +109,26 @@ class InverseProblemTests(unittest.TestCase):
         )
         self.assertAlmostEqual(
             first.summary["max_mean_pressure_mpa"], second.summary["max_mean_pressure_mpa"], places=12
+        )
+
+    def test_mixture_point_contains_normal_and_hot_summary_metrics(self) -> None:
+        experiment = variant17_sensitivity_experiment()
+        point = evaluate_composition(experiment, ("17/7", "22/1 тр"), (0.2, 0.8))
+        expected_keys = {
+            "v_mz_plus20_m_s",
+            "v_mz_plus50_m_s",
+            "l_m_plus20_m",
+            "l_m_plus50_m",
+            "p_m_max_plus20_mpa",
+            "p_m_max_plus50_mpa",
+            "eta_e_plus20",
+        }
+        self.assertTrue(expected_keys.issubset(point.metrics))
+        row = point.to_row()
+        self.assertTrue(expected_keys.issubset(row))
+        self.assertEqual(
+            row["p_m_max_plus20_mpa"],
+            row["p_max_plus20_mpa"],
         )
 
     def test_invalid_fraction_sum_is_rejected(self) -> None:

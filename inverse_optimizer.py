@@ -2932,6 +2932,12 @@ def format_final_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
         "two_component": "Две компоненты",
         "three_component": "Три компоненты",
     }
+
+    def number(row: Mapping[str, Any], key: str, format_spec: str = ".3f") -> str:
+        """Отформатировать числовой показатель или вывести тире."""
+        value = row.get(key)
+        return "—" if value is None else format(float(value), format_spec)
+
     table_rows: list[list[str]] = []
     for row in rows:
         names = [
@@ -2952,12 +2958,33 @@ def format_final_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
                 composition,
                 f"{float(row['Delta_kg_m3']):g}",
                 f"{float(row['omega_over_q']):g}",
+                number(row, "v_mz_plus20_m_s"),
+                number(row, "v_mz_plus50_m_s"),
+                number(row, "l_m_plus20_m"),
+                number(row, "l_m_plus50_m"),
+                number(row, "p_m_max_plus20_mpa"),
+                number(row, "p_m_max_plus50_mpa"),
+                number(row, "eta_e_plus20", ".4f"),
                 "нет" if w_pm is None else f"{float(w_pm):.6g}",
                 "да" if row.get("selected_feasible") else "нет",
             ]
         )
 
-    headers = ["Категория", "Состав, массовые %", "Delta", "omega/q", "W_pm, м³", "Допустимо"]
+    headers = [
+        "Категория",
+        "Состав, массовые %",
+        "Delta",
+        "omega/q",
+        "v_mz +20, м/с",
+        "v_mz +50, м/с",
+        "l_m +20, м",
+        "l_m +50, м",
+        "p_m_max +20, МПа",
+        "p_m_max +50, МПа",
+        "eta_e +20",
+        "W_pm, м³",
+        "Допустимо",
+    ]
     widths = [
         max(len(headers[index]), *(len(row[index]) for row in table_rows))
         for index in range(len(headers))

@@ -224,7 +224,12 @@ class MixturePoint:
             "diagnostics": "; ".join(self.diagnostics),
             "p_max_plus20_mpa": self.metrics.get("p_max_plus20_mpa"),
             "p_muzzle_plus50_mpa": self.metrics.get("p_muzzle_plus50_mpa"),
+            "v_mz_plus20_m_s": self.metrics.get("v_mz_plus20_m_s"),
+            "v_mz_plus50_m_s": self.metrics.get("v_mz_plus50_m_s"),
             "l_m_plus20_m": self.metrics.get("l_m_plus20_m"),
+            "l_m_plus50_m": self.metrics.get("l_m_plus50_m"),
+            "p_m_max_plus20_mpa": self.metrics.get("p_m_max_plus20_mpa"),
+            "p_m_max_plus50_mpa": self.metrics.get("p_m_max_plus50_mpa"),
             "eta_e_plus20": self.metrics.get("eta_e_plus20"),
             "W_pm_plus20_m3": self.metrics.get("W_pm_plus20_m3"),
             "target_reached_plus20": self.constraint_flags.get("target_plus20", False),
@@ -436,9 +441,11 @@ def evaluate_composition(
     normal_summary = normal_case["summary"]
     hot_summary = hot_case["summary"]
 
-    length = normal_case["final_position_m"] if normal_case["target_reached"] else None
+    normal_length = normal_case["final_position_m"]
+    hot_length = hot_case["final_position_m"]
+    length = normal_length if normal_case["target_reached"] else None
     burn_position = normal_summary.get("position_at_full_burn_projectile_m")
-    eta = burn_position / length if length and burn_position is not None else None
+    eta = burn_position / normal_length if normal_length and burn_position is not None else None
     W_pm = (
         experiment.W_0_m3 + math.pi * experiment.n_S * experiment.d**2 / 4.0 * length
         if length is not None
@@ -449,7 +456,12 @@ def evaluate_composition(
         "p_muzzle_plus50_mpa": hot_summary.get("muzzle_mean_pressure_mpa")
         if hot_case["target_reached"]
         else None,
-        "l_m_plus20_m": length,
+        "v_mz_plus20_m_s": normal_case["final_velocity_m_s"],
+        "v_mz_plus50_m_s": hot_case["final_velocity_m_s"],
+        "l_m_plus20_m": normal_length,
+        "l_m_plus50_m": hot_length,
+        "p_m_max_plus20_mpa": normal_summary.get("max_mean_pressure_mpa"),
+        "p_m_max_plus50_mpa": hot_summary.get("max_mean_pressure_mpa"),
         "eta_e_plus20": eta,
         "W_pm_plus20_m3": W_pm,
     }
