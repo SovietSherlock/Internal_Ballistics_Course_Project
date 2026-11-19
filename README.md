@@ -24,10 +24,25 @@
   --seed 17
 ```
 
+Для трёхкомпонентного запуска добавляется `--powder-c`:
+
+```powershell
+.\.venv\Scripts\python.exe main.py --mode inverse `
+  --powder-a "17/7" `
+  --powder-b "22/1 тр" `
+  --powder-c "4/7 ПТ-3 фл" `
+  --workers 16 `
+  --seed 17
+```
+
+В трёхкомпонентном DE оптимизируются две независимые массовые доли, а третья
+вычисляется как `1 - alpha_1 - alpha_2`. На итоговых картах показываются
+массовые проценты компонентов.
+
 Диапазоны обратной задачи явно заданы в начале `inverse_optimizer.py`:
 
-- `Delta = 200..850 кг/м^3`, шаг `50 кг/м^3`;
-- `omega/q = 0.15..0.50`, шаг `0.05`;
+- `Delta = 200..850 кг/м^3`, шаг `25 кг/м^3`;
+- `omega/q = 0.15..0.50`, шаг `0.025`;
 - `alpha = 0..1`, финальный шаг `0.002`;
 - `T0 = 293.15` и `323.15 К`.
 
@@ -59,3 +74,11 @@
 `mixture_progression_intermediate.png` и
 `mixture_progression_final.png`, а также их объединённый вариант
 `mixture_progression.png`.
+
+Для трёхкомпонентного запуска сохраняются итоговые карты:
+
+```text
+best_single_component_map.png
+best_two_component_map.png
+best_three_component_map.png
+```

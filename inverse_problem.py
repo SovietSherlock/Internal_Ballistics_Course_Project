@@ -245,6 +245,7 @@ class MixturePoint:
         ):
             row[f"component_{index}"] = name
             row[f"alpha_{index}"] = fraction
+            row[f"mass_percent_{index}"] = 100.0 * fraction
             row[f"omega_{index}_kg"] = mass
         return row
 

@@ -27,7 +27,42 @@
   --verify-best 2>&1 | Tee-Object -FilePath 'Results\Inverse problem\terminal_single.log'
 ```
 
+## 2. Запуск трёхкомпонентной оптимизации
+
+```powershell
+.\.venv\Scripts\python.exe main.py `
+  --mode inverse `
+  --powder-a "17/7" `
+  --powder-b "22/1 тр" `
+  --powder-c "4/7 ПТ-3 фл" `
+  --workers 16 `
+  --seed 17 `
+  --verify-best
+```
+
+Вектор состава содержит две независимые массовые доли, третья доля равна
+`1 - alpha_1 - alpha_2`. В консоли отдельно выводятся лучшие точки для
+одного, двух и трёх активных компонентов.
+
+Основные файлы трёхкомпонентного запуска:
+
+```text
+Results/Inverse problem/Graphs/best_single_component_map.png
+Results/Inverse problem/Graphs/best_two_component_map.png
+Results/Inverse problem/Graphs/best_three_component_map.png
+Results/Inverse problem/Tables/best_composition_maps.csv
+Results/Inverse problem/Other/best_composition_solutions.json
+Results/Inverse problem/Other/triplet_summary.json
+```
+
+В заголовке каждой карты указываются марки компонентов и их массовые доли в
+процентах. Серые границы точек обозначают недопустимые расчётные точки, если
+для соответствующей категории не удалось найти допустимое решение.
+
 Ожидаемые основные строки вывода:
+
+Текущая точная сетка: `Delta=200..850` с шагом `25 кг/м³`,
+`omega/q=0.15..0.50` с шагом `0.025`, массовые доли — с шагом `0.002`.
 
 ```text
 Сценарий: обратная задача DE/rand/1/bin
@@ -68,7 +103,7 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
 процессы не печатают свои сообщения непосредственно в терминал, поэтому строки
 не перемешиваются.
 
-## 2. Быстрый проверочный запуск одной пары
+## 3. Быстрый проверочный запуск одной пары
 
 ```powershell
 .\.venv\Scripts\python.exe main.py `
@@ -84,7 +119,7 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
 Этот режим предназначен только для проверки запуска и не заменяет финальный
 расчёт.
 
-## 3. Пакетный запуск всех пар
+## 4. Пакетный запуск всех пар
 
 ```powershell
 .\.venv\Scripts\python.exe main.py `
@@ -104,7 +139,7 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
 3. точный DE для не более чем 10 лучших пар;
 4. построение карт динамики лучшей двухкомпонентной смеси.
 
-## 4. Запуск по файлу пар
+## 5. Запуск по файлу пар
 
 Пример `pairs.txt`:
 
@@ -125,7 +160,7 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
   --final-pair-limit 10
 ```
 
-## 5. Сохраняемые результаты
+## 6. Сохраняемые результаты
 
 Для одиночного запуска:
 
@@ -137,6 +172,10 @@ Results/Inverse problem/Graphs/mixture_progression_initial.png
 Results/Inverse problem/Graphs/mixture_progression_intermediate.png
 Results/Inverse problem/Graphs/mixture_progression_final.png
 Results/Inverse problem/Graphs/best_two_component_criterion_map.png
+Results/Inverse problem/Graphs/best_single_component_map.png
+Results/Inverse problem/Graphs/best_two_component_map.png
+Results/Inverse problem/Tables/best_composition_maps.csv
+Results/Inverse problem/Other/best_composition_solutions.json
 Results/Inverse problem/Tables/mixture_progression.csv
 Results/Inverse problem/Other/best_two_component_solution.json
 Results/Inverse problem/Other/inverse_run.log

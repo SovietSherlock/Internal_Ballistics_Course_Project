@@ -9,11 +9,13 @@ from inverse_optimizer import (
     InverseJob,
     InverseSearchConfig,
     _decode_vector,
+    _decode_triplet_vector,
     _evaluation_cache_key,
     _score_point,
     build_mixture_progression,
     run_inverse_optimization,
     run_pairwise_optimization,
+    run_triplet_optimization,
     screen_powders,
 )
 from inverse_problem import MixturePoint
@@ -58,10 +60,10 @@ class InverseOptimizerTests(unittest.TestCase):
         config = InverseSearchConfig()
         self.assertEqual(config.delta_values[0], 200.0)
         self.assertEqual(config.delta_values[-1], 850.0)
-        self.assertEqual(len(config.delta_values), 14)
+        self.assertEqual(len(config.delta_values), 27)
         self.assertEqual(config.charge_ratio_values[0], 0.15)
         self.assertEqual(config.charge_ratio_values[-1], 0.50)
-        self.assertEqual(len(config.charge_ratio_values), 8)
+        self.assertEqual(len(config.charge_ratio_values), 15)
         config.validate()
 
     def test_discrete_vector_decoding_and_alpha_rounding(self) -> None:
@@ -210,11 +212,48 @@ class InverseOptimizerTests(unittest.TestCase):
             progression = build_mixture_progression(result)
         self.assertEqual(progression.target_kind, "best_two_component")
         self.assertEqual(len(progression.snapshots), 3)
-        self.assertTrue(all(len(snapshot.rows) == 14 * 8 for snapshot in progression.snapshots))
+        self.assertTrue(all(len(snapshot.rows) == 27 * 15 for snapshot in progression.snapshots))
         self.assertTrue(
             all("criterion_W_pm_plus20_m3" in row for row in progression.table_rows())
         )
         self.assertEqual(progression.component_2, "A")
+
+    def test_triplet_vector_decode_and_optimization(self) -> None:
+        def fake_worker(job: InverseJob) -> MixturePoint:
+            fractions = (job.alpha, job.beta, 1.0 - job.alpha - job.beta)
+            objective = (
+                abs(job.delta_kg_m3 - 500.0) / 1000.0
+                + abs(job.charge_ratio - 0.30)
+                + abs(fractions[0] - 0.2)
+                + abs(fractions[1] - 0.3)
+            )
+            return MixturePoint(
+                component_names=("A", "B", "C"),
+                fractions=fractions,
+                masses_kg=fractions,
+                metrics={
+                    "p_max_plus20_mpa": 200.0,
+                    "p_muzzle_plus50_mpa": 50.0,
+                    "l_m_plus20_m": 3.0,
+                    "eta_e_plus20": 0.3,
+                    "W_pm_plus20_m3": objective,
+                },
+                margins=synthetic_point(0.5, objective).margins,
+                constraint_flags=synthetic_point(0.5, objective).constraint_flags,
+                feasible=True,
+                status="feasible",
+            )
+
+        config = InverseSearchConfig(workers=1, population_size=4, generations=2)
+        delta, ratio, fractions = _decode_triplet_vector((0.0, 0.0, 0.2, 0.3), config)
+        self.assertEqual((delta, ratio), (200.0, 0.15))
+        self.assertAlmostEqual(sum(fractions), 1.0)
+        self.assertEqual(len(fractions), 3)
+        with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
+            result = run_triplet_optimization("A", "B", "C", config)
+        self.assertEqual(result.powder_names, ("A", "B", "C"))
+        self.assertTrue(all(abs(sum(item.point.fractions) - 1.0) < 1e-12 for item in result.evaluations))
+        self.assertIsNotNone(result.best_three_component_example)
 
 
 if __name__ == "__main__":

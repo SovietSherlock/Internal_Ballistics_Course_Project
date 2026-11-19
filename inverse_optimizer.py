@@ -56,11 +56,11 @@ from inverse_problem import (
 # изменить рабочий диапазон до ручного запуска без поиска параметров в коде.
 DELTA_MIN_KG_M3 = 200.0
 DELTA_MAX_KG_M3 = 850.0
-DELTA_STEP_KG_M3 = 50.0
+DELTA_STEP_KG_M3 = 25.0
 
 OMEGA_OVER_Q_MIN = 0.15
 OMEGA_OVER_Q_MAX = 0.50
-OMEGA_OVER_Q_STEP = 0.05
+OMEGA_OVER_Q_STEP = 0.025
 
 ALPHA_MIN = 0.0
 ALPHA_MAX = 1.0
@@ -215,6 +215,8 @@ class InverseJob:
     dt_s: float
     integration_method: str
     steps_max: int
+    powder_c: str | None = None
+    beta: float = 0.0
 
 
 def _evaluate_inverse_job(job: InverseJob) -> MixturePoint:
@@ -236,7 +238,13 @@ def _evaluate_inverse_job(job: InverseJob) -> MixturePoint:
         max_burn_position_ratio=MAX_BURN_POSITION_RATIO,
         label="inverse_optimization",
     )
-    return evaluate_composition(experiment, (job.powder_a, job.powder_b), (job.alpha, 1.0 - job.alpha))
+    if job.powder_c is None:
+        names = (job.powder_a, job.powder_b)
+        fractions = (job.alpha, 1.0 - job.alpha)
+    else:
+        names = (job.powder_a, job.powder_b, job.powder_c)
+        fractions = (job.alpha, job.beta, 1.0 - job.alpha - job.beta)
+    return evaluate_composition(experiment, names, fractions)
 
 
 @dataclass
@@ -251,14 +259,22 @@ class InverseEvaluation:
     point: MixturePoint
     generation: int
     source: str
+    fractions: tuple[float, ...] = ()
 
-    def to_row(self, powder_a: str, powder_b: str, best: bool = False) -> dict[str, Any]:
+    def to_row(
+        self,
+        powder_a: str,
+        powder_b: str,
+        best: bool = False,
+        component_names: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
         """Преобразовать оценку в строку таблицы."""
         row = self.point.to_row()
+        names = tuple(component_names or (powder_a, powder_b))
         row.update(
             {
-                "powder_a": powder_a,
-                "powder_b": powder_b,
+                "powder_a": names[0],
+                "powder_b": names[1],
                 "Delta_kg_m3": self.delta_kg_m3,
                 "omega_over_q": self.charge_ratio,
                 "alpha": self.alpha,
@@ -269,6 +285,11 @@ class InverseEvaluation:
                 "best": best,
             }
         )
+        for index, name in enumerate(names[2:], start=3):
+            row[f"powder_{chr(ord('a') + index - 1)}"] = name
+        fractions = self.fractions or self.point.fractions
+        row["mass_fractions"] = list(fractions)
+        row["mass_percentages"] = [100.0 * value for value in fractions]
         return row
 
 
@@ -312,6 +333,11 @@ class InverseOptimizationResult:
         return _best_two_component_evaluation(self)
 
     @property
+    def best_single_component(self) -> InverseEvaluation | None:
+        """Лучшее допустимое решение с одной положительной долей."""
+        return _best_category_evaluation(self, 1)
+
+    @property
     def best_two_component_example(self) -> InverseEvaluation | None:
         """Лучшее допустимое или расчётное внутреннее решение смеси."""
         return _best_two_component_example(self)
@@ -340,6 +366,15 @@ class InverseOptimizationResult:
                 if _best_two_component_evaluation(self)
                 else None
             ),
+            "best_single_component": (
+                _best_category_evaluation(self, 1).to_row(
+                    self.powder_a,
+                    self.powder_b,
+                    True,
+                )
+                if _best_category_evaluation(self, 1)
+                else None
+            ),
             "best_two_component_example": (
                 _best_two_component_example(self).to_row(
                     self.powder_a,
@@ -353,6 +388,92 @@ class InverseOptimizationResult:
                 snapshot.to_row(self.powder_a, self.powder_b)
                 for snapshot in self.progression_snapshots
             ],
+        }
+
+
+@dataclass
+class TripletOptimizationResult:
+    """Результат DE для трёх фиксированных компонентов."""
+
+    powder_names: tuple[str, str, str]
+    config: InverseSearchConfig
+    evaluations: list[InverseEvaluation]
+    history: list[dict[str, Any]]
+    best_evaluation: InverseEvaluation
+    best_feasible: InverseEvaluation | None
+    stop_reason: str
+    execution_time_s: float
+    progression_snapshots: list[OptimizationSnapshot] = field(default_factory=list, repr=False)
+    evaluation_cache: dict[tuple[Any, ...], MixturePoint] = field(
+        default_factory=dict,
+        repr=False,
+    )
+
+    @property
+    def powder_a(self) -> str:
+        """Первый компонент для совместимости с парными отчётами."""
+        return self.powder_names[0]
+
+    @property
+    def powder_b(self) -> str:
+        """Второй компонент для совместимости с парными отчётами."""
+        return self.powder_names[1]
+
+    @property
+    def powder_c(self) -> str:
+        """Третий компонент."""
+        return self.powder_names[2]
+
+    @property
+    def best_single_component(self) -> InverseEvaluation | None:
+        """Лучшее допустимое чистое решение среди трёх компонентов."""
+        return _best_category_evaluation(self, 1)
+
+    @property
+    def best_two_component(self) -> InverseEvaluation | None:
+        """Лучшая допустимая смесь ровно из двух компонентов."""
+        return _best_category_evaluation(self, 2)
+
+    @property
+    def best_three_component(self) -> InverseEvaluation | None:
+        """Лучшая допустимая смесь с тремя положительными долями."""
+        return _best_category_evaluation(self, 3)
+
+    @property
+    def best_single_component_example(self) -> InverseEvaluation | None:
+        """Лучшее чистое решение или расчётный пример."""
+        return _best_category_example(self, 1)
+
+    @property
+    def best_two_component_example(self) -> InverseEvaluation | None:
+        """Лучшая двухкомпонентная точка или расчётный пример."""
+        return _best_category_example(self, 2)
+
+    @property
+    def best_three_component_example(self) -> InverseEvaluation | None:
+        """Лучшая трёхкомпонентная точка или расчётный пример."""
+        return _best_category_example(self, 3)
+
+    def summary(self) -> dict[str, Any]:
+        """Сформировать JSON-совместимую сводку тройки."""
+        names = self.powder_names
+        return {
+            "powder_names": list(names),
+            "config": self.config.to_dict(),
+            "stop_reason": self.stop_reason,
+            "execution_time_s": self.execution_time_s,
+            "evaluations_count": len(self.evaluations),
+            "best_evaluation": self.best_evaluation.to_row(
+                names[0], names[1], True, component_names=names
+            ),
+            "best_feasible": (
+                self.best_feasible.to_row(names[0], names[1], True, component_names=names)
+                if self.best_feasible
+                else None
+            ),
+            "best_single_component": _category_summary(self, 1),
+            "best_two_component": _category_summary(self, 2),
+            "best_three_component": _category_summary(self, 3),
         }
 
 
@@ -388,6 +509,65 @@ def _make_job(
         dt_s=config.dt_s,
         integration_method=config.integration_method,
         steps_max=config.steps_max,
+    )
+
+
+def _decode_triplet_vector(
+    vector: Sequence[float],
+    config: InverseSearchConfig,
+) -> tuple[float, float, tuple[float, float, float]]:
+    """Декодировать DE-вектор трёхкомпонентного состава."""
+    delta_index = min(max(int(round(vector[0])), 0), len(config.delta_values) - 1)
+    ratio_index = min(max(int(round(vector[1])), 0), len(config.charge_ratio_values) - 1)
+    units = round(1.0 / config.alpha_step)
+    first = min(max(float(vector[2]), 0.0), 1.0)
+    second = min(max(float(vector[3]), 0.0), 1.0)
+    if first + second > 1.0:
+        scale = 1.0 / (first + second)
+        first *= scale
+        second *= scale
+    first_units = int(round(first * units))
+    second_units = int(round(second * units))
+    while first_units + second_units > units:
+        if first_units >= second_units and first_units > 0:
+            first_units -= 1
+        elif second_units > 0:
+            second_units -= 1
+        else:
+            break
+    fractions = (
+        first_units / units,
+        second_units / units,
+        (units - first_units - second_units) / units,
+    )
+    return config.delta_values[delta_index], config.charge_ratio_values[ratio_index], fractions
+
+
+def _make_triplet_job(
+    component_names: Sequence[str],
+    fractions: Sequence[float],
+    delta_kg_m3: float,
+    charge_ratio: float,
+    config: InverseSearchConfig,
+) -> InverseJob:
+    """Сформировать сериализуемое задание для трёхкомпонентного состава."""
+    names = tuple(component_names)
+    values = tuple(float(value) for value in fractions)
+    if len(names) != 3 or len(values) != 3:
+        raise SensitivityInputError("Для тройки нужны ровно три компонента и три доли")
+    return InverseJob(
+        powder_a=names[0],
+        powder_b=names[1],
+        delta_kg_m3=delta_kg_m3,
+        charge_ratio=charge_ratio,
+        alpha=values[0],
+        n_cells=config.n_cells,
+        cfl=config.cfl,
+        dt_s=config.dt_s,
+        integration_method=config.integration_method,
+        steps_max=config.steps_max,
+        powder_c=names[2],
+        beta=values[1],
     )
 
 
@@ -543,7 +723,7 @@ def _evaluate_vectors(
 ) -> list[InverseEvaluation]:
     """Рассчитать пакет проб с устранением дублей и кэшем."""
     decoded = [_decode_vector(vector, config) for vector in vectors]
-    missing: dict[tuple[Any, ...], tuple[float, float, float]] = {}
+    missing: dict[tuple[Any, ...], tuple[float, ...]] = {}
     for item in decoded:
         key = _evaluation_cache_key(powder_a, powder_b, item, config)
         if cache_lock:
@@ -591,9 +771,158 @@ def _evaluate_vectors(
                 point=point,
                 generation=generation,
                 source=source,
+                fractions=(item[2], 1.0 - item[2]) if len(item) > 2 else point.fractions,
             )
         )
     return evaluations
+
+
+def _multicomponent_cache_key(
+    component_names: Sequence[str],
+    fractions: Sequence[float],
+    delta_kg_m3: float,
+    charge_ratio: float,
+    config: InverseSearchConfig,
+) -> tuple[Any, ...]:
+    """Сформировать канонический ключ кэша для любого состава."""
+    active = tuple(
+        sorted(
+            (name, round(float(fraction), 12))
+            for name, fraction in zip(component_names, fractions)
+            if fraction > 1e-12
+        )
+    )
+    return (
+        active,
+        round(delta_kg_m3, 9),
+        round(charge_ratio, 9),
+        config.n_cells,
+        round(config.cfl, 9),
+        round(config.dt_s, 12),
+        config.integration_method,
+        config.steps_max,
+        tuple(round(value, 6) for value in TEMPERATURES_K),
+    )
+
+
+def _canonicalize_multicomponent_point(
+    point: MixturePoint,
+    component_names: Sequence[str],
+    fractions: Sequence[float],
+) -> MixturePoint:
+    """Сохранить многокомпонентную точку в каноническом порядке."""
+    fractions_by_name = {
+        name: float(fraction) for name, fraction in zip(component_names, fractions)
+    }
+    names = tuple(sorted(fractions_by_name))
+    canonical_fractions = tuple(fractions_by_name[name] for name in names)
+    total_charge = sum(point.masses_kg)
+    return replace(
+        point,
+        component_names=names,
+        fractions=canonical_fractions,
+        masses_kg=tuple(total_charge * fraction for fraction in canonical_fractions),
+    )
+
+
+def _adapt_multicomponent_point(
+    point: MixturePoint,
+    component_names: Sequence[str],
+    fractions: Sequence[float],
+) -> MixturePoint:
+    """Вернуть закэшированную точку в порядке текущего состава."""
+    total_charge = sum(point.masses_kg)
+    values = tuple(float(fraction) for fraction in fractions)
+    return replace(
+        point,
+        component_names=tuple(component_names),
+        fractions=values,
+        masses_kg=tuple(total_charge * fraction for fraction in values),
+    )
+
+
+def _evaluate_triplet_vectors(
+    vectors: Sequence[Sequence[float]],
+    component_names: Sequence[str],
+    config: InverseSearchConfig,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    executor: Executor | None,
+    generation: int,
+    source: str,
+    cache_lock: threading.Lock | None = None,
+) -> list[InverseEvaluation]:
+    """Рассчитать пакет DE-проб для трёхкомпонентного состава."""
+    names = tuple(component_names)
+    if len(names) != 3:
+        raise SensitivityInputError("Для трёхкомпонентной оптимизации нужны три марки")
+    decoded = [_decode_triplet_vector(vector, config) for vector in vectors]
+    missing: dict[tuple[Any, ...], tuple[float, float, float]] = {}
+    for delta, ratio, fractions in decoded:
+        key = _multicomponent_cache_key(names, fractions, delta, ratio, config)
+        present = key in cache if cache_lock is None else _cache_contains(cache, key, cache_lock)
+        if not present:
+            missing[key] = (delta, ratio, *fractions)
+
+    if missing:
+        jobs = [
+            _make_triplet_job(names, item[2:], item[0], item[1], config)
+            for item in missing.values()
+        ]
+        if executor:
+            futures = [executor.submit(_evaluate_inverse_job, job) for job in jobs]
+            points = [future.result() for future in futures]
+        else:
+            points = [_evaluate_inverse_job(job) for job in jobs]
+        canonical_points = [
+            _canonicalize_multicomponent_point(point, names, item[2:])
+            for point, item in zip(points, missing.values())
+        ]
+        if cache_lock:
+            with cache_lock:
+                cache.update(zip(missing, canonical_points))
+        else:
+            cache.update(zip(missing, canonical_points))
+
+    evaluations: list[InverseEvaluation] = []
+    for delta, ratio, fractions in decoded:
+        key = _multicomponent_cache_key(names, fractions, delta, ratio, config)
+        cached_point = cache[key] if cache_lock is None else _cache_get(cache, key, cache_lock)
+        point = _adapt_multicomponent_point(cached_point, names, fractions)
+        score, violation = _score_point(point)
+        evaluations.append(
+            InverseEvaluation(
+                delta_kg_m3=delta,
+                charge_ratio=ratio,
+                alpha=fractions[0],
+                score=score,
+                violation=violation,
+                point=point,
+                generation=generation,
+                source=source,
+                fractions=fractions,
+            )
+        )
+    return evaluations
+
+
+def _cache_contains(
+    cache: Mapping[tuple[Any, ...], MixturePoint],
+    key: tuple[Any, ...],
+    lock: threading.Lock,
+) -> bool:
+    """Проверить наличие ключа под общим lock."""
+    with lock:
+        return key in cache
+
+
+def _cache_get(
+    cache: Mapping[tuple[Any, ...], MixturePoint],
+    key: tuple[Any, ...],
+    lock: threading.Lock,
+) -> MixturePoint:
+    """Получить точку из общего кэша под lock."""
+    with lock:
+        return cache[key]
 
 
 def _better(left: InverseEvaluation, right: InverseEvaluation) -> bool:
@@ -830,6 +1159,290 @@ def run_inverse_optimization(
     )
 
 
+def _encode_triplet_evaluation(
+    evaluation: InverseEvaluation,
+    config: InverseSearchConfig,
+) -> tuple[float, float, float, float]:
+    """Перевести оценку тройки обратно в координаты DE."""
+    fractions = evaluation.fractions or evaluation.point.fractions
+    return (
+        float(config.delta_values.index(evaluation.delta_kg_m3)),
+        float(config.charge_ratio_values.index(evaluation.charge_ratio)),
+        fractions[0],
+        fractions[1],
+    )
+
+
+def _initial_triplet_population(config: InverseSearchConfig) -> list[tuple[float, float, float, float]]:
+    """Создать воспроизводимую начальную популяцию трёхкомпонентного DE."""
+    rng = random.Random(config.seed)
+    delta_last = len(config.delta_values) - 1
+    ratio_last = len(config.charge_ratio_values) - 1
+    middle_delta = float(delta_last // 2)
+    middle_ratio = float(ratio_last // 2)
+    anchors = [
+        (0.0, 0.0, 1.0, 0.0),
+        (float(delta_last), float(ratio_last), 0.0, 1.0),
+        (middle_delta, middle_ratio, 0.0, 0.0),
+        (middle_delta, middle_ratio, 1.0 / 3.0, 1.0 / 3.0),
+    ]
+    population = anchors[: config.population_size]
+    while len(population) < config.population_size:
+        values = [rng.random() for _ in range(3)]
+        total = sum(values)
+        fractions = [value / total for value in values]
+        population.append(
+            (
+                rng.uniform(0.0, float(delta_last)),
+                rng.uniform(0.0, float(ratio_last)),
+                fractions[0],
+                fractions[1],
+            )
+        )
+    return population
+
+
+def _mutate_and_crossover_triplet(
+    population: Sequence[Sequence[float]],
+    target_index: int,
+    rng: random.Random,
+    config: InverseSearchConfig,
+) -> tuple[float, float, float, float]:
+    """Сформировать DE/rand/1/bin пробу для трёх долей."""
+    candidates = [index for index in range(len(population)) if index != target_index]
+    a_index, b_index, c_index = rng.sample(candidates, 3)
+    a, b, c = population[a_index], population[b_index], population[c_index]
+    donor = tuple(
+        a[index] + config.differential_weight * (b[index] - c[index])
+        for index in range(4)
+    )
+    target = population[target_index]
+    forced_index = rng.randrange(4)
+    bounds = (
+        (0.0, float(len(config.delta_values) - 1)),
+        (0.0, float(len(config.charge_ratio_values) - 1)),
+        (0.0, 1.0),
+        (0.0, 1.0),
+    )
+    trial = []
+    for index, (low, high) in enumerate(bounds):
+        value = donor[index] if index == forced_index or rng.random() < config.crossover_probability else target[index]
+        trial.append(min(max(value, low), high))
+    return tuple(trial)  # type: ignore[return-value]
+
+
+def _local_triplet_refinement(
+    start: InverseEvaluation,
+    component_names: Sequence[str],
+    config: InverseSearchConfig,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    executor: Executor | None,
+    evaluations: list[InverseEvaluation],
+    cache_lock: threading.Lock | None = None,
+) -> InverseEvaluation:
+    """Выполнить локальное уточнение Хука—Дживса для трёх долей."""
+    current = start
+    for iteration in range(12):
+        encoded = _encode_triplet_evaluation(current, config)
+        candidates: list[tuple[float, float, float, float]] = []
+        delta_index = int(encoded[0])
+        ratio_index = int(encoded[1])
+        for index in (delta_index - 1, delta_index + 1):
+            if 0 <= index < len(config.delta_values):
+                candidates.append((float(index), encoded[1], encoded[2], encoded[3]))
+        for index in (ratio_index - 1, ratio_index + 1):
+            if 0 <= index < len(config.charge_ratio_values):
+                candidates.append((encoded[0], float(index), encoded[2], encoded[3]))
+        for coordinate in (2, 3):
+            for direction in (-1.0, 1.0):
+                trial = list(encoded)
+                trial[coordinate] = min(max(trial[coordinate] + direction * config.alpha_step, 0.0), 1.0)
+                candidates.append(tuple(trial))  # type: ignore[arg-type]
+        probes = _evaluate_triplet_vectors(
+            candidates,
+            component_names,
+            config,
+            cache,
+            executor,
+            generation=iteration,
+            source="hooke_jeeves",
+            cache_lock=cache_lock,
+        )
+        evaluations.extend(probes)
+        candidate = min(probes, key=lambda item: item.score)
+        if _better(candidate, current):
+            current = candidate
+        else:
+            break
+    return current
+
+
+def run_triplet_optimization(
+    powder_a: str,
+    powder_b: str,
+    powder_c: str,
+    config: InverseSearchConfig | None = None,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> TripletOptimizationResult:
+    """Запустить DE/rand/1/bin для трёх фиксированных компонентов."""
+    config = config or InverseSearchConfig()
+    config.validate()
+    names = (powder_a.strip(), powder_b.strip(), powder_c.strip())
+    if any(not name for name in names) or len(set(names)) != 3:
+        raise SensitivityInputError("Нужно указать три разные марки пороха")
+
+    started = time.perf_counter()
+    shared_cache = cache if cache is not None else {}
+    owns_executor = executor is None and config.workers > 1
+    worker_executor = (
+        ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
+    )
+    shared_cache_lock = cache_lock or threading.Lock()
+    evaluations: list[InverseEvaluation] = []
+    history: list[dict[str, Any]] = []
+    population = _initial_triplet_population(config)
+    rng = random.Random(config.seed)
+
+    try:
+        current = _evaluate_triplet_vectors(
+            population,
+            names,
+            config,
+            shared_cache,
+            worker_executor,
+            generation=0,
+            source="initial_population",
+            cache_lock=shared_cache_lock,
+        )
+        evaluations.extend(current)
+        global_best = min(current, key=lambda item: item.score)
+        best_feasible = min(
+            (item for item in current if item.point.feasible),
+            key=lambda item: item.score,
+            default=None,
+        )
+        progression_snapshots = [
+            OptimizationSnapshot(0, "initial_population", global_best)
+        ]
+        stall = 0
+
+        for generation in range(1, config.generations + 1):
+            trials = [
+                _mutate_and_crossover_triplet(population, index, rng, config)
+                for index in range(config.population_size)
+            ]
+            trial_evaluations = _evaluate_triplet_vectors(
+                trials,
+                names,
+                config,
+                shared_cache,
+                worker_executor,
+                generation=generation,
+                source="de_trial",
+                cache_lock=shared_cache_lock,
+            )
+            evaluations.extend(trial_evaluations)
+            next_population: list[tuple[float, float, float, float]] = []
+            next_evaluations: list[InverseEvaluation] = []
+            for parent, trial, trial_vector in zip(current, trial_evaluations, trials):
+                if _better(trial, parent) or math.isclose(trial.score, parent.score):
+                    next_population.append(tuple(trial_vector))
+                    next_evaluations.append(trial)
+                else:
+                    next_population.append(_encode_triplet_evaluation(parent, config))
+                    next_evaluations.append(parent)
+            current = next_evaluations
+            population = next_population
+            generation_best = min(current, key=lambda item: item.score)
+            if _better(generation_best, global_best):
+                global_best = generation_best
+                stall = 0
+            else:
+                stall += 1
+            generation_feasible = min(
+                (item for item in current if item.point.feasible),
+                key=lambda item: item.score,
+                default=None,
+            )
+            if generation_feasible and (
+                best_feasible is None or _better(generation_feasible, best_feasible)
+            ):
+                best_feasible = generation_feasible
+            history.append(
+                {
+                    "generation": generation,
+                    "generation_best_score": generation_best.score,
+                    "global_best_score": global_best.score,
+                    "global_best_feasible": global_best.point.feasible,
+                    "best_Delta_kg_m3": global_best.delta_kg_m3,
+                    "best_omega_over_q": global_best.charge_ratio,
+                    "best_mass_fractions": list(global_best.fractions or global_best.point.fractions),
+                    "cache_size": len(shared_cache),
+                    "stall_generations": stall,
+                }
+            )
+            _notify_progress(
+                progress_callback,
+                "de",
+                generation,
+                config.generations,
+                {
+                    "best_score": global_best.score,
+                    "best_w_pm": global_best.point.metrics.get("W_pm_plus20_m3"),
+                    "mass_percentages": [
+                        100.0 * value for value in (global_best.fractions or global_best.point.fractions)
+                    ],
+                },
+            )
+            progression_snapshots.append(
+                OptimizationSnapshot(generation, "de_generation", global_best)
+            )
+            if stall >= config.stall_generations:
+                break
+
+        global_best = _local_triplet_refinement(
+            global_best,
+            names,
+            config,
+            shared_cache,
+            worker_executor,
+            evaluations,
+            cache_lock=shared_cache_lock,
+        )
+        if global_best.point.feasible and (
+            best_feasible is None or _better(global_best, best_feasible)
+        ):
+            best_feasible = global_best
+        progression_snapshots.append(
+            OptimizationSnapshot(
+                history[-1]["generation"] if history else 0,
+                "final_refinement",
+                global_best,
+            )
+        )
+        stop_reason = "stall" if history and history[-1]["stall_generations"] >= config.stall_generations else "generations_max"
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+
+    return TripletOptimizationResult(
+        powder_names=names,
+        config=config,
+        evaluations=evaluations,
+        history=history,
+        best_evaluation=global_best,
+        best_feasible=best_feasible,
+        stop_reason=stop_reason,
+        execution_time_s=time.perf_counter() - started,
+        progression_snapshots=progression_snapshots,
+        evaluation_cache=shared_cache,
+    )
+
+
 @dataclass
 class PowderScreeningResult:
     """Лучший быстрый расчёт для одного чистого пороха."""
@@ -1016,6 +1629,114 @@ class MixtureProgression:
         )
 
 
+@dataclass
+class FinalCompositionMap:
+    """Итоговая карта ``W_pm(Delta, omega/q)`` для категории состава."""
+
+    category: str
+    component_names: tuple[str, ...]
+    fractions: tuple[float, ...]
+    evaluation: InverseEvaluation
+    rows: list[dict[str, Any]]
+    target_kind: str
+
+    def summary(self) -> dict[str, Any]:
+        """Сформировать краткую сводку карты."""
+        return {
+            "category": self.category,
+            "component_names": list(self.component_names),
+            "mass_fractions": list(self.fractions),
+            "mass_percentages": [100.0 * value for value in self.fractions],
+            "target_kind": self.target_kind,
+            "Delta_kg_m3": self.evaluation.delta_kg_m3,
+            "omega_over_q": self.evaluation.charge_ratio,
+            "W_pm_plus20_m3": self.evaluation.point.metrics.get("W_pm_plus20_m3"),
+            "feasible": self.evaluation.point.feasible,
+        }
+
+
+def _result_component_names(result: Any) -> tuple[str, ...]:
+    """Получить имена компонентов для парного или тройного результата."""
+    if hasattr(result, "powder_names"):
+        return tuple(result.powder_names)
+    return (result.powder_a, result.powder_b)
+
+
+def _category_label(component_count: int) -> str:
+    """Человекочитаемое имя категории состава."""
+    return {
+        1: "single_component",
+        2: "two_component",
+        3: "three_component",
+    }[component_count]
+
+
+def _build_final_composition_map(
+    result: Any,
+    evaluation: InverseEvaluation,
+    category: str,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+) -> FinalCompositionMap:
+    """Рассчитать карту для фиксированного найденного состава."""
+    names = _result_component_names(result)
+    fractions = tuple(evaluation.fractions or evaluation.point.fractions)
+    config = result.config
+    vectors: list[tuple[float, ...]] = []
+    for delta_index in range(len(config.delta_values)):
+        for ratio_index in range(len(config.charge_ratio_values)):
+            if len(names) == 2:
+                vectors.append((float(delta_index), float(ratio_index), fractions[0]))
+            else:
+                vectors.append((float(delta_index), float(ratio_index), fractions[0], fractions[1]))
+    shared_cache = cache if cache is not None else result.evaluation_cache
+    shared_cache_lock = cache_lock or threading.Lock()
+    if len(names) == 2:
+        evaluations = _evaluate_vectors(
+            vectors,
+            names[0],
+            names[1],
+            config,
+            shared_cache,
+            executor,
+            generation=evaluation.generation,
+            source=f"final_map_{category}",
+            cache_lock=shared_cache_lock,
+        )
+    else:
+        evaluations = _evaluate_triplet_vectors(
+            vectors,
+            names,
+            config,
+            shared_cache,
+            executor,
+            generation=evaluation.generation,
+            source=f"final_map_{category}",
+            cache_lock=shared_cache_lock,
+        )
+    rows: list[dict[str, Any]] = []
+    for item in evaluations:
+        row = item.to_row(names[0], names[1], component_names=names)
+        row.update(
+            {
+                "composition_category": category,
+                "target_kind": "feasible" if evaluation.point.feasible else "infeasible_example",
+                "criterion_W_pm_plus20_m3": item.point.metrics.get("W_pm_plus20_m3"),
+            }
+        )
+        rows.append(row)
+    return FinalCompositionMap(
+        category=category,
+        component_names=names,
+        fractions=fractions,
+        evaluation=evaluation,
+        rows=rows,
+        target_kind="feasible" if evaluation.point.feasible else "infeasible_example",
+    )
+
+
 def _best_two_component_evaluation(
     result: InverseOptimizationResult,
 ) -> InverseEvaluation | None:
@@ -1028,6 +1749,58 @@ def _best_two_component_evaluation(
         and evaluation.alpha < result.config.alpha_max - 1e-12
     ]
     return min(candidates, key=lambda item: item.score, default=None)
+
+
+def _active_component_count(evaluation: InverseEvaluation) -> int:
+    """Посчитать компоненты с положительной массовой долей."""
+    fractions = evaluation.fractions or evaluation.point.fractions
+    return sum(fraction > 1e-12 for fraction in fractions)
+
+
+def _best_category_evaluation(
+    result: Any,
+    component_count: int,
+) -> InverseEvaluation | None:
+    """Найти лучший допустимый результат заданной размерности состава."""
+    candidates = [
+        evaluation
+        for evaluation in result.evaluations
+        if evaluation.point.feasible and _active_component_count(evaluation) == component_count
+    ]
+    return min(candidates, key=lambda item: item.score, default=None)
+
+
+def _best_category_example(
+    result: Any,
+    component_count: int,
+) -> InverseEvaluation | None:
+    """Найти допустимый или лучший рассчитанный пример категории."""
+    feasible = _best_category_evaluation(result, component_count)
+    if feasible is not None:
+        return feasible
+    candidates = [
+        evaluation
+        for evaluation in result.evaluations
+        if _active_component_count(evaluation) == component_count
+        and evaluation.point.metrics.get("W_pm_plus20_m3") is not None
+    ]
+    return min(
+        candidates,
+        key=lambda item: float(item.point.metrics["W_pm_plus20_m3"]),  # type: ignore[arg-type]
+        default=None,
+    )
+
+
+def _category_summary(result: Any, component_count: int) -> dict[str, Any] | None:
+    """Сериализовать результат одной категории состава."""
+    evaluation = _best_category_example(result, component_count)
+    if evaluation is None:
+        return None
+    names = tuple(result.powder_names) if hasattr(result, "powder_names") else (
+        result.powder_a,
+        result.powder_b,
+    )
+    return evaluation.to_row(names[0], names[1], True, component_names=names)
 
 
 def _best_two_component_calculated_evaluation(
@@ -1702,16 +2475,18 @@ def _save_optimizer_graphs(graphs_dir: Path, result: InverseOptimizationResult) 
         figure.savefig(graphs_dir / "convergence.png", dpi=160)
         plt.close(figure)
 
+    component_names = _result_component_names(result)
     points = [item for item in result.evaluations if item.point.feasible]
     if points:
         figure, axis = plt.subplots(figsize=(8, 5))
+        fractions = [item.fractions or item.point.fractions for item in points]
         axis.scatter(
-            [item.alpha * 100 for item in points],
+            [fraction[0] * 100 for fraction in fractions],
             [item.point.metrics["W_pm_plus20_m3"] for item in points],
             c=[item.delta_kg_m3 for item in points],
             cmap="viridis",
         )
-        axis.set_xlabel("Доля компонента A, %")
+        axis.set_xlabel(f"Массовая доля {component_names[0]}, %")
         axis.set_ylabel("W_pm, м³")
         axis.grid(True, linestyle=":")
         figure.tight_layout()
@@ -1796,6 +2571,7 @@ def _draw_criterion_map(
     axis.set_ylabel(r"$\omega/q$")
     axis.set_xticks(sorted({row["Delta_kg_m3"] for row in snapshot.rows}))
     axis.set_yticks(sorted({row["omega_over_q"] for row in snapshot.rows}))
+    axis.tick_params(axis="x", labelrotation=45)
     axis.grid(True, linestyle=":", alpha=0.5)
     return artist
 
@@ -1865,6 +2641,170 @@ def _save_mixture_progression_graphs(
     figure.tight_layout()
     figure.savefig(graphs_dir / "best_two_component_criterion_map.png", dpi=180)
     plt.close(figure)
+
+
+def _final_map_color_limits(maps: Sequence[FinalCompositionMap]) -> tuple[float, float] | None:
+    """Получить общую цветовую шкалу итоговых карт."""
+    values = [
+        row["criterion_W_pm_plus20_m3"]
+        for item in maps
+        for row in item.rows
+        if row.get("criterion_W_pm_plus20_m3") is not None
+        and (item.target_kind == "infeasible_example" or row.get("feasible"))
+    ]
+    if not values:
+        return None
+    vmin, vmax = min(values), max(values)
+    if math.isclose(vmin, vmax):
+        margin = max(abs(vmin) * 1e-6, 1e-9)
+        return vmin - margin, vmax + margin
+    return vmin, vmax
+
+
+def _draw_final_composition_map(
+    axis: Any,
+    composition_map: FinalCompositionMap,
+    vmin: float,
+    vmax: float,
+) -> Any:
+    """Нарисовать итоговую карту с массовыми процентами компонентов."""
+    rows = [
+        row
+        for row in composition_map.rows
+        if row.get("criterion_W_pm_plus20_m3") is not None
+        and (composition_map.target_kind == "infeasible_example" or row.get("feasible"))
+    ]
+    if rows:
+        artist = axis.scatter(
+            [row["Delta_kg_m3"] for row in rows],
+            [row["omega_over_q"] for row in rows],
+            c=[row["criterion_W_pm_plus20_m3"] for row in rows],
+            cmap="viridis_r",
+            vmin=vmin,
+            vmax=vmax,
+            marker="s",
+            s=180,
+            edgecolors=["none" if row.get("feasible") else "#777777" for row in rows],
+            linewidths=[0.0 if row.get("feasible") else 1.0 for row in rows],
+        )
+    else:
+        artist = None
+        axis.text(
+            0.5,
+            0.5,
+            "Нет рассчитанных точек",
+            ha="center",
+            va="center",
+            transform=axis.transAxes,
+        )
+
+    evaluation = composition_map.evaluation
+    axis.scatter(
+        [evaluation.delta_kg_m3],
+        [evaluation.charge_ratio],
+        marker="*",
+        s=280,
+        color="#d62728",
+        edgecolors="black",
+        linewidths=0.8,
+        zorder=5,
+    )
+    percentages = "\n".join(
+        f"{name}: {100.0 * fraction:.2f}%"
+        for name, fraction in zip(composition_map.component_names, composition_map.fractions)
+        if fraction > 1e-12
+    )
+    title = {
+        "single_component": "Лучшая однокомпонентная смесь",
+        "two_component": "Лучшая двухкомпонентная смесь",
+        "three_component": "Лучшая трёхкомпонентная смесь",
+    }[composition_map.category]
+    if composition_map.target_kind == "infeasible_example":
+        title = f"{title} (расчётная, недопустимая)"
+    axis.set_title(f"{title}\nМассовые доли, %\n{percentages}")
+    axis.set_xlabel(r"$\Delta$, кг/м³")
+    axis.set_ylabel(r"$\omega/q$")
+    axis.set_xticks(sorted({row["Delta_kg_m3"] for row in composition_map.rows}))
+    axis.set_yticks(sorted({row["omega_over_q"] for row in composition_map.rows}))
+    axis.tick_params(axis="x", labelrotation=45)
+    axis.grid(True, linestyle=":", alpha=0.5)
+    return artist
+
+
+def _save_final_composition_maps(
+    result: Any,
+    graphs_dir: Path,
+    tables_dir: Path,
+    other_dir: Path,
+    *,
+    categories: Sequence[int],
+    progress_callback: ProgressCallback | None = None,
+) -> list[FinalCompositionMap]:
+    """Сохранить лучшие итоговые карты для 1/2/3 компонентов."""
+    selected = [
+        (count, _best_category_example(result, count))
+        for count in categories
+    ]
+    selected = [(count, item) for count, item in selected if item is not None]
+    _notify_progress(progress_callback, "final_maps", 0, len(selected), {})
+    if not selected:
+        return []
+
+    names = _result_component_names(result)
+    shared_cache = result.evaluation_cache
+    shared_cache_lock = threading.Lock()
+    owns_executor = result.config.workers > 1
+    worker_executor = ProcessPoolExecutor(max_workers=result.config.workers) if owns_executor else None
+    maps: list[FinalCompositionMap] = []
+    try:
+        for index, (count, evaluation) in enumerate(selected, 1):
+            composition_map = _build_final_composition_map(
+                result,
+                evaluation,
+                _category_label(count),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=shared_cache_lock,
+            )
+            maps.append(composition_map)
+            _notify_progress(
+                progress_callback,
+                "final_maps",
+                index,
+                len(selected),
+                {
+                    "mass_percentages": [100.0 * value for value in composition_map.fractions],
+                    "best_w_pm": evaluation.point.metrics.get("W_pm_plus20_m3"),
+                },
+            )
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+
+    _write_csv(
+        tables_dir / "best_composition_maps.csv",
+        [row for item in maps for row in item.rows],
+    )
+    _write_json(
+        other_dir / "best_composition_solutions.json",
+        {item.category: item.summary() for item in maps},
+    )
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    limits = _final_map_color_limits(maps) or (0.0, 1.0)
+    for item in maps:
+        figure, axis = plt.subplots(figsize=(9, 6))
+        artist = _draw_final_composition_map(axis, item, *limits)
+        if artist is not None:
+            figure.colorbar(artist, ax=axis, label=r"$W_{pm}$, м³")
+        figure.tight_layout()
+        figure.savefig(graphs_dir / f"best_{item.category}_map.png", dpi=180)
+        plt.close(figure)
+    return maps
 
 
 def _save_mixture_progression(
@@ -1967,6 +2907,14 @@ def save_inverse_optimization(
 
     _save_optimizer_graphs(graphs_dir, result)
     two_component = _best_two_component_example(result)
+    _save_final_composition_maps(
+        result,
+        graphs_dir,
+        tables_dir,
+        other_dir,
+        categories=(1, 2),
+        progress_callback=progress_callback,
+    )
     if two_component is not None:
         progression = build_mixture_progression(
             result,
@@ -2019,6 +2967,15 @@ def save_pairwise_optimization(
     )
     _write_json(other_dir / "pairwise_summary.json", result.summary())
     two_component_result = result.best_two_component_result
+    if result.best_final_result is not None:
+        _save_final_composition_maps(
+            result.best_final_result,
+            graphs_dir,
+            tables_dir,
+            other_dir,
+            categories=(1, 2),
+            progress_callback=progress_callback,
+        )
     if two_component_result is not None:
         progression = build_mixture_progression(
             two_component_result,
@@ -2071,8 +3028,90 @@ def save_pairwise_optimization(
     return output_root
 
 
+def save_triplet_optimization(
+    result: TripletOptimizationResult,
+    output_root: Path = DEFAULT_INVERSE_RESULTS_ROOT,
+    progress_callback: ProgressCallback | None = None,
+) -> Path:
+    """Сохранить результаты тройки и три итоговые карты состава."""
+    tables_dir = output_root / "Tables"
+    graphs_dir = output_root / "Graphs"
+    other_dir = output_root / "Other"
+    for directory in (tables_dir, graphs_dir, other_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    names = result.powder_names
+    rows = [
+        evaluation.to_row(names[0], names[1], component_names=names)
+        for evaluation in result.evaluations
+    ]
+    _write_csv(tables_dir / "triplet_evaluations.csv", rows)
+    _write_csv(tables_dir / "triplet_feasible_solutions.csv", [row for row in rows if row["feasible"]])
+    _write_csv(tables_dir / "triplet_de_history.csv", result.history)
+    _write_csv(
+        tables_dir / "triplet_best_solution.csv",
+        [result.best_evaluation.to_row(names[0], names[1], True, component_names=names)],
+    )
+    _write_json(other_dir / "triplet_run_metadata.json", {
+        "python_version": sys.version,
+        "platform": platform.platform(),
+        "powder_names": list(names),
+        "workers": result.config.workers,
+        "seed": result.config.seed,
+        "config": result.config.to_dict(),
+    })
+    _write_json(other_dir / "triplet_summary.json", result.summary())
+    (other_dir / "triplet_run.log").write_text(
+        "\n".join(
+            [
+                f"powder_names={names}",
+                f"stop_reason={result.stop_reason}",
+                f"execution_time_s={result.execution_time_s}",
+                f"evaluations={len(result.evaluations)}",
+                f"best_feasible={result.best_feasible is not None}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    best_point = result.best_evaluation.point
+    experiment = MixtureSensitivityExperiment(
+        delta_kg_m3=result.best_evaluation.delta_kg_m3,
+        charge_ratio=result.best_evaluation.charge_ratio,
+        n_cells=result.config.n_cells,
+        cfl=result.config.cfl,
+        dt_s=result.config.dt_s,
+        integration_method=result.config.integration_method,
+        steps_max=result.config.steps_max,
+        label="inverse_triplet_best",
+    )
+    for temperature in result.config.temperatures_k:
+        data = build_mixture_input(experiment, names, best_point.fractions, temperature)
+        direct_result = run_direct_problem(data)
+        temperature_label = "normal" if temperature == result.config.temperatures_k[0] else "hot"
+        _write_json_gzip(
+            other_dir / f"triplet_best_layers_{temperature_label}.json.gz",
+            direct_result.to_dict(include_layers=True),
+        )
+
+    _save_optimizer_graphs(graphs_dir, result)
+    _save_final_composition_maps(
+        result,
+        graphs_dir,
+        tables_dir,
+        other_dir,
+        categories=(1, 2, 3),
+        progress_callback=progress_callback,
+    )
+    _notify_progress(progress_callback, "saving", 0, 1, {})
+    _write_json(other_dir / "triplet_best_solution.json", result.summary())
+    _notify_progress(progress_callback, "saving", 1, 1, {})
+    return output_root
+
+
 def verify_inverse_best(
-    result: InverseOptimizationResult,
+    result: Any,
     n_cells: int = 600,
     dt_s: float = 5e-7,
 ) -> dict[str, Any]:
@@ -2093,14 +3132,12 @@ def verify_inverse_best(
         steps_max=result.config.steps_max,
         label="inverse_high_accuracy",
     )
-    point = evaluate_composition(
-        experiment,
-        (result.powder_a, result.powder_b),
-        best.point.fractions,
-    )
+    component_names = _result_component_names(result)
+    point = evaluate_composition(experiment, component_names, best.point.fractions)
     return {
-        "powder_a": result.powder_a,
-        "powder_b": result.powder_b,
+        "powder_names": list(component_names),
+        "powder_a": component_names[0],
+        "powder_b": component_names[1],
         "fractions": list(best.point.fractions),
         "Delta_kg_m3": best.delta_kg_m3,
         "omega_over_q": best.charge_ratio,

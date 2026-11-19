@@ -19,6 +19,7 @@ class ConsoleProgressReporter:
         "final_de": "Финальный DE",
         "de": "DE поколения",
         "maps": "Карты смеси",
+        "final_maps": "Итоговые карты состава",
         "saving": "Сохранение результатов",
     }
 
@@ -66,6 +67,11 @@ class ConsoleProgressReporter:
             suffix.append(f"W_pm={float(details['best_w_pm']):.6g}")
         if details.get("component_2_percent") is not None:
             suffix.append(f"component_2={float(details['component_2_percent']):.2f}%")
+        if details.get("mass_percentages") is not None:
+            percentages = details["mass_percentages"]
+            suffix.append(
+                "mass=" + "/".join(f"{float(value):.1f}%" for value in percentages)
+            )
         line = (
             f"{label}: [{bar}] {progress} ({fraction * 100:5.1f}%) "
             + " | ".join(suffix)
@@ -116,6 +122,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--powder-b",
         default=None,
         help="второй компонент для inverse (по умолчанию: --probe-powder)",
+    )
+    parser.add_argument(
+        "--powder-c",
+        default=None,
+        help="третий компонент для трёхкомпонентного inverse-запуска",
     )
     parser.add_argument(
         "--all-pairs",
@@ -191,8 +202,10 @@ def main(argv: list[str] | None = None) -> int:
             InverseSearchConfig,
             read_pair_file,
             run_inverse_optimization,
+            run_triplet_optimization,
             run_pairwise_optimization,
             save_inverse_optimization,
+            save_triplet_optimization,
             save_pairwise_optimization,
             save_inverse_verification,
             verify_inverse_best,
@@ -209,6 +222,83 @@ def main(argv: list[str] | None = None) -> int:
             crossover_probability=args.de_cr,
         )
         progress = ConsoleProgressReporter()
+        if args.powder_c is not None:
+            if args.all_pairs or args.pair_file is not None:
+                raise SystemExit("--powder-c нельзя совмещать с --all-pairs или --pair-file")
+            print("Сценарий: трёхкомпонентная обратная задача DE/rand/1/bin")
+            print(f"Компоненты: {powder_a} + {powder_b} + {args.powder_c}")
+            print(
+                "Сетка: "
+                f"Delta шаг {config.delta_step_kg_m3:g} кг/м^3, "
+                f"omega/q шаг {config.charge_ratio_step:g}, "
+                f"массовые доли шаг {config.alpha_step:g}"
+            )
+            print(
+                f"DE: population={config.population_size}, "
+                f"generations={config.generations}, workers={config.workers}"
+            )
+            triplet = run_triplet_optimization(
+                powder_a,
+                powder_b,
+                args.powder_c,
+                config,
+                progress_callback=progress,
+            )
+            progress.finish()
+            best = triplet.best_feasible or triplet.best_evaluation
+            print(f"Останов: {triplet.stop_reason}")
+            print(f"Оценок: {len(triplet.evaluations)}; время: {triplet.execution_time_s:.3f} с")
+            print(
+                "Лучший кандидат: "
+                f"Delta={best.delta_kg_m3:g}, omega/q={best.charge_ratio:g}, "
+                f"feasible={best.point.feasible}"
+            )
+            fractions = best.fractions or best.point.fractions
+            print(
+                "Массовые доли: "
+                + ", ".join(
+                    f"{name}={100.0 * fraction:.2f}%"
+                    for name, fraction in zip(triplet.powder_names, fractions)
+                )
+            )
+            for count, label in (
+                (1, "Лучшая однокомпонентная точка"),
+                (2, "Лучшая двухкомпонентная точка"),
+                (3, "Лучшая трёхкомпонентная точка"),
+            ):
+                item = {
+                    1: triplet.best_single_component_example,
+                    2: triplet.best_two_component_example,
+                    3: triplet.best_three_component_example,
+                }[count]
+                if item is not None:
+                    item_fractions = item.fractions or item.point.fractions
+                    print(
+                        f"{label}: "
+                        + ", ".join(
+                            f"{name}={100.0 * fraction:.2f}%"
+                            for name, fraction in zip(triplet.powder_names, item_fractions)
+                            if fraction > 1e-12
+                        )
+                        + f", W_pm={item.point.metrics.get('W_pm_plus20_m3')}"
+                    )
+            verification = verify_inverse_best(triplet) if args.verify_best else None
+            if args.verify_best:
+                print("Проверка повышенной точности: выполнена")
+            if not args.no_save:
+                from inverse_problem import DEFAULT_INVERSE_RESULTS_ROOT
+
+                output_root = args.output_root or DEFAULT_INVERSE_RESULTS_ROOT
+                saved_root = save_triplet_optimization(
+                    triplet,
+                    output_root,
+                    progress_callback=progress,
+                )
+                progress.finish()
+                print(f"Результаты сохранены: {saved_root}")
+                if verification is not None:
+                    print(f"Проверка сохранена: {save_inverse_verification(verification, output_root)}")
+            return 0
         if args.all_pairs or args.pair_file is not None:
             candidate_pairs = read_pair_file(args.pair_file) if args.pair_file else None
             print("Сценарий: пакетная обратная задача")
