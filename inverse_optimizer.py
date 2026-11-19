@@ -219,6 +219,36 @@ class InverseJob:
     beta: float = 0.0
 
 
+def _normalize_triplet_fractions(
+    alpha: float,
+    beta: float,
+) -> tuple[float, float, float]:
+    """Нормализовать две координаты тройки перед прямым расчётом.
+
+    DE работает с вещественными координатами, поэтому даже после декодирования
+    на дискретную сетку выражение ``1 - alpha - beta`` может получить малую
+    отрицательную погрешность. Рабочий процесс должен получать строго
+    допустимый контракт ``build_mixture_input``.
+    """
+    values = [float(alpha), float(beta)]
+    if any(not math.isfinite(value) for value in values):
+        raise SensitivityInputError("Массовые доли тройки должны быть конечными числами")
+    values = [min(max(value, 0.0), 1.0) for value in values]
+    total = values[0] + values[1]
+    if total > 1.0:
+        values = [value / total for value in values]
+    third = max(0.0, 1.0 - values[0] - values[1])
+    fractions = [values[0], values[1], third]
+    total = sum(fractions)
+    if total <= 0.0:
+        return (0.0, 0.0, 1.0)
+    fractions = [value / total for value in fractions]
+    # Избежать накопления ошибки в сумме после нормализации.
+    fractions[2] = 1.0 - fractions[0] - fractions[1]
+    fractions[2] = min(max(fractions[2], 0.0), 1.0)
+    return tuple(fractions)  # type: ignore[return-value]
+
+
 def _evaluate_inverse_job(job: InverseJob) -> MixturePoint:
     """Рассчитать одну особь DE в отдельном процессе."""
     experiment = MixtureSensitivityExperiment(
@@ -243,7 +273,7 @@ def _evaluate_inverse_job(job: InverseJob) -> MixturePoint:
         fractions = (job.alpha, 1.0 - job.alpha)
     else:
         names = (job.powder_a, job.powder_b, job.powder_c)
-        fractions = (job.alpha, job.beta, 1.0 - job.alpha - job.beta)
+        fractions = _normalize_triplet_fractions(job.alpha, job.beta)
     return evaluate_composition(experiment, names, fractions)
 
 
@@ -535,10 +565,9 @@ def _decode_triplet_vector(
             second_units -= 1
         else:
             break
-    fractions = (
+    fractions = _normalize_triplet_fractions(
         first_units / units,
         second_units / units,
-        (units - first_units - second_units) / units,
     )
     return config.delta_values[delta_index], config.charge_ratio_values[ratio_index], fractions
 
@@ -555,6 +584,7 @@ def _make_triplet_job(
     values = tuple(float(value) for value in fractions)
     if len(names) != 3 or len(values) != 3:
         raise SensitivityInputError("Для тройки нужны ровно три компонента и три доли")
+    values = _normalize_triplet_fractions(values[0], values[1])
     return InverseJob(
         powder_a=names[0],
         powder_b=names[1],
@@ -811,8 +841,11 @@ def _canonicalize_multicomponent_point(
     fractions: Sequence[float],
 ) -> MixturePoint:
     """Сохранить многокомпонентную точку в каноническом порядке."""
+    values = tuple(float(fraction) for fraction in fractions)
+    if len(values) == 3:
+        values = _normalize_triplet_fractions(values[0], values[1])
     fractions_by_name = {
-        name: float(fraction) for name, fraction in zip(component_names, fractions)
+        name: fraction for name, fraction in zip(component_names, values)
     }
     names = tuple(sorted(fractions_by_name))
     canonical_fractions = tuple(fractions_by_name[name] for name in names)
@@ -833,6 +866,8 @@ def _adapt_multicomponent_point(
     """Вернуть закэшированную точку в порядке текущего состава."""
     total_charge = sum(point.masses_kg)
     values = tuple(float(fraction) for fraction in fractions)
+    if len(values) == 3:
+        values = _normalize_triplet_fractions(values[0], values[1])
     return replace(
         point,
         component_names=tuple(component_names),
@@ -1490,6 +1525,32 @@ class PowderScreeningRun:
 
 
 @dataclass
+class SingleOptimizationResult:
+    """Точное уточнение одного чистого пороха на полной сетке."""
+
+    powder_name: str
+    reference_powder: str
+    config: InverseSearchConfig
+    evaluations: list[InverseEvaluation]
+    best_evaluation: InverseEvaluation
+    best_feasible: InverseEvaluation | None
+    evaluation_cache: dict[tuple[Any, ...], MixturePoint] = field(
+        default_factory=dict,
+        repr=False,
+    )
+
+    @property
+    def powder_a(self) -> str:
+        """Имя чистого пороха для общего картографического кода."""
+        return self.powder_name
+
+    @property
+    def powder_b(self) -> str:
+        """Технический нулевой компонент для общего контракта карты."""
+        return self.reference_powder
+
+
+@dataclass
 class PairwiseOptimizationResult:
     """Итог пакетного screening, быстрого и финального DE-этапов."""
 
@@ -1550,6 +1611,131 @@ class PairwiseOptimizationResult:
                 if self.best_two_component_result is not None
                 else None
             ),
+        }
+
+
+@dataclass
+class AllCompositionOptimizationResult:
+    """Пакетный результат для чистых составов, пар и троек."""
+
+    config: InverseSearchConfig
+    screening: PowderScreeningRun
+    single_results: list[SingleOptimizationResult]
+    candidate_pairs: list[tuple[str, str]]
+    fast_pair_results: list[InverseOptimizationResult]
+    final_pair_results: list[InverseOptimizationResult]
+    candidate_triplets: list[tuple[str, str, str]]
+    fast_triplet_results: list[TripletOptimizationResult]
+    final_triplet_results: list[TripletOptimizationResult]
+    cache_size: int
+    execution_time_s: float
+
+    def _category_candidates(self, component_count: int) -> list[tuple[Any, InverseEvaluation]]:
+        """Собрать кандидатов заданной размерности состава."""
+        candidates: list[tuple[Any, InverseEvaluation]] = []
+        if component_count == 1:
+            candidates.extend(
+                (
+                    result,
+                    result.best_feasible or result.best_evaluation,
+                )
+                for result in self.single_results
+            )
+        for result in self.final_pair_results + self.final_triplet_results:
+            evaluation = _best_category_example(result, component_count)
+            if evaluation is not None:
+                candidates.append((result, evaluation))
+        return candidates
+
+    def best_category_candidate(
+        self,
+        component_count: int,
+    ) -> tuple[Any, InverseEvaluation] | None:
+        """Выбрать лучший допустимый или расчётный кандидат категории."""
+        candidates = self._category_candidates(component_count)
+        if not candidates:
+            return None
+        feasible = [item for item in candidates if item[1].point.feasible]
+        pool = feasible or candidates
+        return min(
+            pool,
+            key=lambda item: (
+                item[1].score
+                if item[1].point.feasible
+                else float(item[1].point.metrics.get("W_pm_plus20_m3") or math.inf)
+            ),
+        )
+
+    @property
+    def best_single_candidate(self) -> tuple[Any, InverseEvaluation] | None:
+        """Лучший чистый состав среди top-25."""
+        return self.best_category_candidate(1)
+
+    @property
+    def best_two_candidate(self) -> tuple[Any, InverseEvaluation] | None:
+        """Лучшая двухкомпонентная точка среди финальных пар и троек."""
+        return self.best_category_candidate(2)
+
+    @property
+    def best_three_candidate(self) -> tuple[Any, InverseEvaluation] | None:
+        """Лучшая трёхкомпонентная точка среди финальных троек."""
+        return self.best_category_candidate(3)
+
+    @property
+    def best_overall_candidate(self) -> tuple[Any, InverseEvaluation] | None:
+        """Лучший кандидат среди всех трёх категорий."""
+        candidates = [
+            candidate
+            for count in (1, 2, 3)
+            if (candidate := self.best_category_candidate(count)) is not None
+        ]
+        if not candidates:
+            return None
+        feasible = [candidate for candidate in candidates if candidate[1].point.feasible]
+        pool = feasible or candidates
+        return min(
+            pool,
+            key=lambda item: (
+                item[1].score
+                if item[1].point.feasible
+                else float(item[1].point.metrics.get("W_pm_plus20_m3") or math.inf)
+            ),
+        )
+
+    def summary(self) -> dict[str, Any]:
+        """Сформировать сводку полного пакетного запуска."""
+        category_rows: dict[str, Any] = {}
+        for count, label in (
+            (1, "best_single_component"),
+            (2, "best_two_component"),
+            (3, "best_three_component"),
+        ):
+            candidate = self.best_category_candidate(count)
+            if candidate is None:
+                category_rows[label] = None
+                continue
+            result, evaluation = candidate
+            names = _result_component_names(result)
+            category_rows[label] = evaluation.to_row(
+                names[0],
+                names[1],
+                True,
+                component_names=names,
+            )
+        return {
+            "config": self.config.to_dict(),
+            "top_powders": list(self.screening.top_powders),
+            "screening_count": len(self.screening.results),
+            "single_results_count": len(self.single_results),
+            "fast_pairs_count": len(self.fast_pair_results),
+            "final_pairs_count": len(self.final_pair_results),
+            "fast_triplets_count": len(self.fast_triplet_results),
+            "final_triplets_count": len(self.final_triplet_results),
+            "candidate_pairs": [list(pair) for pair in self.candidate_pairs],
+            "candidate_triplets": [list(triplet) for triplet in self.candidate_triplets],
+            "cache_size": self.cache_size,
+            "execution_time_s": self.execution_time_s,
+            **category_rows,
         }
 
 
@@ -2178,19 +2364,89 @@ def screen_powders(
     )
 
 
+def refine_single_powders(
+    powders: Sequence[str],
+    all_powders: Sequence[str],
+    config: InverseSearchConfig,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> list[SingleOptimizationResult]:
+    """Уточнить top-порошки на полной сетке Delta/omega/q."""
+    config.validate()
+    names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
+    available = tuple(dict.fromkeys(name.strip() for name in all_powders if name.strip()))
+    if not names or len(available) < 2:
+        raise SensitivityInputError("Для уточнения чистых составов нужны пороха и опорный компонент")
+    vectors = [
+        (float(delta_index), float(ratio_index), 1.0)
+        for delta_index in range(len(config.delta_values))
+        for ratio_index in range(len(config.charge_ratio_values))
+    ]
+    shared_cache = cache if cache is not None else {}
+    shared_cache_lock = cache_lock or threading.Lock()
+    results: list[SingleOptimizationResult] = []
+    _notify_progress(progress_callback, "single_de", 0, len(names), {})
+    for powder_name in names:
+        reference = next(name for name in available if name != powder_name)
+        evaluations = _evaluate_vectors(
+            vectors,
+            powder_name,
+            reference,
+            config,
+            shared_cache,
+            executor,
+            generation=0,
+            source="single_full_grid",
+            cache_lock=shared_cache_lock,
+        )
+        best = min(evaluations, key=lambda item: item.score)
+        best_feasible = min(
+            (item for item in evaluations if item.point.feasible),
+            key=lambda item: item.score,
+            default=None,
+        )
+        results.append(
+            SingleOptimizationResult(
+                powder_name=powder_name,
+                reference_powder=reference,
+                config=config,
+                evaluations=evaluations,
+                best_evaluation=best,
+                best_feasible=best_feasible,
+                evaluation_cache=shared_cache,
+            )
+        )
+        _notify_progress(
+            progress_callback,
+            "single_de",
+            len(results),
+            len(names),
+            {
+                "powder": powder_name,
+                "best_score": best.score,
+                "best_w_pm": best.point.metrics.get("W_pm_plus20_m3"),
+            },
+        )
+    return results
+
+
 def _result_score(result: InverseOptimizationResult) -> float:
     """Получить score допустимого результата или штрафного кандидата."""
     return (result.best_feasible or result.best_evaluation).score
 
 
 def _optimization_row(
-    result: InverseOptimizationResult,
+    result: Any,
     stage: str,
     evaluation: InverseEvaluation | None = None,
 ) -> dict[str, Any]:
     """Преобразовать результат одной пары в компактную batch-строку."""
     best = evaluation or result.best_feasible or result.best_evaluation
-    row = best.to_row(result.powder_a, result.powder_b, True)
+    names = _result_component_names(result)
+    row = best.to_row(names[0], names[1], True, component_names=names)
     row.update(
         {
             "stage": stage,
@@ -2408,6 +2664,203 @@ def run_pairwise_optimization(
             candidate_pairs=pairs,
             fast_results=[item for item in fast_results if item is not None],
             final_results=[item for item in final_results if item is not None],
+            cache_size=len(shared_cache),
+            execution_time_s=time.perf_counter() - started,
+        )
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+
+
+def _run_composition_stage(
+    components: Sequence[Sequence[str]],
+    stage: str,
+    runner: Callable[[int, tuple[str, ...]], Any],
+    workers: int,
+    progress_callback: ProgressCallback | None = None,
+) -> list[Any]:
+    """Запустить параллельную стадию по парам или тройкам."""
+    normalized = [tuple(item) for item in components]
+    _notify_progress(progress_callback, stage, 0, len(normalized), {})
+    results: list[Any | None] = [None] * len(normalized)
+    if not normalized:
+        return []
+    with ThreadPoolExecutor(max_workers=min(max(1, workers), len(normalized))) as pool:
+        future_to_index = {
+            pool.submit(runner, index, component): index
+            for index, component in enumerate(normalized)
+        }
+        completed = 0
+        for future in as_completed(future_to_index):
+            index = future_to_index[future]
+            result = future.result()
+            results[index] = result
+            completed += 1
+            best = result.best_feasible or result.best_evaluation
+            _notify_progress(
+                progress_callback,
+                stage,
+                completed,
+                len(normalized),
+                {
+                    "components": normalized[index],
+                    "best_score": best.score,
+                    "best_w_pm": best.point.metrics.get("W_pm_plus20_m3"),
+                },
+            )
+    return [result for result in results if result is not None]
+
+
+def run_all_compositions_optimization(
+    powders: Sequence[str] | None = None,
+    config: InverseSearchConfig | None = None,
+    *,
+    screen_top_n: int = DEFAULT_SCREEN_TOP_POWDERS,
+    fast_pair_limit: int = 50,
+    fast_triplet_limit: int = 50,
+    final_pair_limit: int = 10,
+    final_triplet_limit: int = 10,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> AllCompositionOptimizationResult:
+    """Выполнить полный ограниченный pipeline для 1-, 2- и 3-компонентных составов."""
+    config = config or InverseSearchConfig()
+    config.validate()
+    limits = (
+        (screen_top_n, "screen_top_n"),
+        (fast_pair_limit, "fast_pair_limit"),
+        (fast_triplet_limit, "fast_triplet_limit"),
+        (final_pair_limit, "final_pair_limit"),
+        (final_triplet_limit, "final_triplet_limit"),
+    )
+    for value, label in limits:
+        if not isinstance(value, int) or value <= 0:
+            raise SensitivityInputError(f"{label} должен быть положительным целым числом")
+
+    powder_names = _validate_powder_names(powders if powders is not None else get_powder_names())
+    started = time.perf_counter()
+    shared_cache = cache if cache is not None else {}
+    shared_cache_lock = cache_lock or threading.Lock()
+    owns_executor = executor is None and config.workers > 1
+    worker_executor = (
+        ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
+    )
+    try:
+        screening = screen_powders(
+            powder_names,
+            config,
+            top_n=screen_top_n,
+            executor=worker_executor,
+            cache=shared_cache,
+            cache_lock=shared_cache_lock,
+            progress_callback=progress_callback,
+        )
+        single_results = refine_single_powders(
+            screening.top_powders,
+            powder_names,
+            config,
+            executor=worker_executor,
+            cache=shared_cache,
+            cache_lock=shared_cache_lock,
+            progress_callback=progress_callback,
+        )
+        candidate_pairs = list(combinations(screening.top_powders, 2))[:fast_pair_limit]
+        candidate_triplets = list(combinations(screening.top_powders, 3))[:fast_triplet_limit]
+        fast_config = _screening_config(config)
+
+        def run_fast_pair(index: int, components: tuple[str, ...]) -> InverseOptimizationResult:
+            return run_inverse_optimization(
+                components[0],
+                components[1],
+                replace(fast_config, seed=config.seed + index),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=shared_cache_lock,
+            )
+
+        def run_fast_triplet(index: int, components: tuple[str, ...]) -> TripletOptimizationResult:
+            return run_triplet_optimization(
+                components[0],
+                components[1],
+                components[2],
+                replace(fast_config, seed=config.seed + 1_000 + index),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=shared_cache_lock,
+            )
+
+        fast_pair_results = _run_composition_stage(
+            candidate_pairs,
+            "fast_pairs",
+            run_fast_pair,
+            config.workers,
+            progress_callback,
+        )
+        fast_triplet_results = _run_composition_stage(
+            candidate_triplets,
+            "fast_triplets",
+            run_fast_triplet,
+            config.workers,
+            progress_callback,
+        )
+
+        final_pair_candidates = sorted(
+            zip(candidate_pairs, fast_pair_results),
+            key=lambda item: (_result_score(item[1]), item[0]),
+        )[:final_pair_limit]
+        final_triplet_candidates = sorted(
+            zip(candidate_triplets, fast_triplet_results),
+            key=lambda item: (_result_score(item[1]), item[0]),
+        )[:final_triplet_limit]
+        final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
+
+        def run_final_pair(index: int, components: tuple[str, ...]) -> InverseOptimizationResult:
+            return run_inverse_optimization(
+                components[0],
+                components[1],
+                replace(final_config, seed=config.seed + 10_000 + index),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=shared_cache_lock,
+            )
+
+        def run_final_triplet(index: int, components: tuple[str, ...]) -> TripletOptimizationResult:
+            return run_triplet_optimization(
+                components[0],
+                components[1],
+                components[2],
+                replace(final_config, seed=config.seed + 20_000 + index),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=shared_cache_lock,
+            )
+
+        final_pair_results = _run_composition_stage(
+            [components for components, _ in final_pair_candidates],
+            "final_pairs",
+            run_final_pair,
+            config.workers,
+            progress_callback,
+        )
+        final_triplet_results = _run_composition_stage(
+            [components for components, _ in final_triplet_candidates],
+            "final_triplets",
+            run_final_triplet,
+            config.workers,
+            progress_callback,
+        )
+        return AllCompositionOptimizationResult(
+            config=config,
+            screening=screening,
+            single_results=single_results,
+            candidate_pairs=candidate_pairs,
+            fast_pair_results=fast_pair_results,
+            final_pair_results=final_pair_results,
+            candidate_triplets=candidate_triplets,
+            fast_triplet_results=fast_triplet_results,
+            final_triplet_results=final_triplet_results,
             cache_size=len(shared_cache),
             execution_time_s=time.perf_counter() - started,
         )
@@ -2807,6 +3260,82 @@ def _save_final_composition_maps(
     return maps
 
 
+def _save_all_composition_maps(
+    batch: AllCompositionOptimizationResult,
+    graphs_dir: Path,
+    tables_dir: Path,
+    other_dir: Path,
+    progress_callback: ProgressCallback | None = None,
+) -> list[FinalCompositionMap]:
+    """Сохранить три лучшие карты из общего batch-результата."""
+    selected = [
+        (count, batch.best_category_candidate(count))
+        for count in (1, 2, 3)
+    ]
+    selected = [(count, candidate) for count, candidate in selected if candidate is not None]
+    _notify_progress(progress_callback, "final_maps", 0, len(selected), {})
+    if not selected:
+        return []
+
+    shared_cache: dict[tuple[Any, ...], MixturePoint]
+    if batch.single_results:
+        shared_cache = batch.single_results[0].evaluation_cache
+    elif batch.final_pair_results:
+        shared_cache = batch.final_pair_results[0].evaluation_cache
+    else:
+        shared_cache = batch.final_triplet_results[0].evaluation_cache
+    cache_lock = threading.Lock()
+    owns_executor = batch.config.workers > 1
+    worker_executor = ProcessPoolExecutor(max_workers=batch.config.workers) if owns_executor else None
+    maps: list[FinalCompositionMap] = []
+    try:
+        for index, (count, candidate) in enumerate(selected, 1):
+            result, evaluation = candidate
+            composition_map = _build_final_composition_map(
+                result,
+                evaluation,
+                _category_label(count),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=cache_lock,
+            )
+            maps.append(composition_map)
+            _notify_progress(
+                progress_callback,
+                "final_maps",
+                index,
+                len(selected),
+                {
+                    "mass_percentages": [100.0 * value for value in composition_map.fractions],
+                    "best_w_pm": evaluation.point.metrics.get("W_pm_plus20_m3"),
+                },
+            )
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+
+    _write_csv(tables_dir / "best_composition_maps.csv", [row for item in maps for row in item.rows])
+    _write_json(
+        other_dir / "best_composition_solutions.json",
+        {item.category: item.summary() for item in maps},
+    )
+    limits = _final_map_color_limits(maps) or (0.0, 1.0)
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    for item in maps:
+        figure, axis = plt.subplots(figsize=(9, 6))
+        artist = _draw_final_composition_map(axis, item, *limits)
+        if artist is not None:
+            figure.colorbar(artist, ax=axis, label=r"$W_{pm}$, м³")
+        figure.tight_layout()
+        figure.savefig(graphs_dir / f"best_{item.category}_map.png", dpi=180)
+        plt.close(figure)
+    return maps
+
+
 def _save_mixture_progression(
     progression: MixtureProgression,
     graphs_dir: Path,
@@ -3106,6 +3635,91 @@ def save_triplet_optimization(
     )
     _notify_progress(progress_callback, "saving", 0, 1, {})
     _write_json(other_dir / "triplet_best_solution.json", result.summary())
+    _notify_progress(progress_callback, "saving", 1, 1, {})
+    return output_root
+
+
+def save_all_compositions_optimization(
+    result: AllCompositionOptimizationResult,
+    output_root: Path = DEFAULT_INVERSE_RESULTS_ROOT,
+    progress_callback: ProgressCallback | None = None,
+) -> Path:
+    """Сохранить полный batch для одиночных составов, пар и троек."""
+    tables_dir = output_root / "Tables"
+    graphs_dir = output_root / "Graphs"
+    other_dir = output_root / "Other"
+    for directory in (tables_dir, graphs_dir, other_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    _write_csv(
+        tables_dir / "powder_screening.csv",
+        [item.to_row(index) for index, item in enumerate(result.screening.results, 1)],
+    )
+    _write_csv(
+        tables_dir / "single_component_results.csv",
+        [
+            (item.best_feasible or item.best_evaluation).to_row(
+                item.powder_a,
+                item.powder_b,
+                True,
+            )
+            for item in result.single_results
+        ],
+    )
+    _write_csv(
+        tables_dir / "fast_pair_results.csv",
+        [_optimization_row(item, "fast") for item in result.fast_pair_results],
+    )
+    _write_csv(
+        tables_dir / "final_pair_results.csv",
+        [_optimization_row(item, "final") for item in result.final_pair_results],
+    )
+    _write_csv(
+        tables_dir / "fast_triplet_results.csv",
+        [_optimization_row(item, "fast") for item in result.fast_triplet_results],
+    )
+    _write_csv(
+        tables_dir / "final_triplet_results.csv",
+        [_optimization_row(item, "final") for item in result.final_triplet_results],
+    )
+    _write_json(other_dir / "all_compositions_summary.json", result.summary())
+    _write_json(
+        other_dir / "all_compositions_metadata.json",
+        {
+            "python_version": sys.version,
+            "platform": platform.platform(),
+            "workers": result.config.workers,
+            "seed": result.config.seed,
+            "screen_top_n": result.screening.top_n,
+            "fast_pair_limit": len(result.fast_pair_results),
+            "final_pair_limit": len(result.final_pair_results),
+            "fast_triplet_limit": len(result.fast_triplet_results),
+            "final_triplet_limit": len(result.final_triplet_results),
+            "cache_size": result.cache_size,
+            "execution_time_s": result.execution_time_s,
+            "config": result.config.to_dict(),
+        },
+    )
+    (other_dir / "all_compositions_run.log").write_text(
+        "\n".join(
+            [
+                f"screening_count={len(result.screening.results)}",
+                f"top_powders={len(result.screening.top_powders)}",
+                f"single_results={len(result.single_results)}",
+                f"fast_pairs={len(result.fast_pair_results)}",
+                f"final_pairs={len(result.final_pair_results)}",
+                f"fast_triplets={len(result.fast_triplet_results)}",
+                f"final_triplets={len(result.final_triplet_results)}",
+                f"cache_size={result.cache_size}",
+                f"execution_time_s={result.execution_time_s}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _save_all_composition_maps(result, graphs_dir, tables_dir, other_dir, progress_callback)
+    _notify_progress(progress_callback, "saving", 0, 1, {})
+    _write_json(other_dir / "all_compositions_best.json", result.summary())
     _notify_progress(progress_callback, "saving", 1, 1, {})
     return output_root
 

@@ -11,9 +11,11 @@ from inverse_optimizer import (
     _decode_vector,
     _decode_triplet_vector,
     _evaluation_cache_key,
+    _normalize_triplet_fractions,
     _score_point,
     build_mixture_progression,
     run_inverse_optimization,
+    run_all_compositions_optimization,
     run_pairwise_optimization,
     run_triplet_optimization,
     screen_powders,
@@ -254,6 +256,64 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertEqual(result.powder_names, ("A", "B", "C"))
         self.assertTrue(all(abs(sum(item.point.fractions) - 1.0) < 1e-12 for item in result.evaluations))
         self.assertIsNotNone(result.best_three_component_example)
+
+    def test_triplet_fraction_normalization_handles_de_boundary_rounding(self) -> None:
+        fractions = _normalize_triplet_fractions(1.0000000000000002, -1e-15)
+        self.assertEqual(fractions, (1.0, 0.0, 0.0))
+        self.assertAlmostEqual(sum(fractions), 1.0)
+        self.assertTrue(all(0.0 <= value <= 1.0 for value in fractions))
+
+    def test_all_compositions_batch_runs_single_pair_and_triplet_stages(self) -> None:
+        def fake_worker(job: InverseJob) -> MixturePoint:
+            if job.powder_c is None:
+                fractions = (job.alpha, 1.0 - job.alpha)
+                names = (job.powder_a, job.powder_b)
+            else:
+                fractions = (job.alpha, job.beta, 1.0 - job.alpha - job.beta)
+                names = (job.powder_a, job.powder_b, job.powder_c)
+            objective = (
+                abs(job.delta_kg_m3 - 500.0) / 1000.0
+                + abs(job.charge_ratio - 0.30)
+                + sum(abs(value - 1.0 / len(fractions)) for value in fractions)
+            )
+            base = synthetic_point(0.5, objective, True)
+            return MixturePoint(
+                component_names=names,
+                fractions=fractions,
+                masses_kg=fractions,
+                metrics=base.metrics,
+                margins=base.margins,
+                constraint_flags=base.constraint_flags,
+                feasible=True,
+                status="feasible",
+            )
+
+        config = InverseSearchConfig(workers=1, population_size=4, generations=1)
+        progress_events: list[str] = []
+
+        def progress(stage: str, current: int, total: int, details: dict[str, object]) -> None:
+            progress_events.append(stage)
+
+        with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
+            result = run_all_compositions_optimization(
+                ("A", "B", "C", "D"),
+                config,
+                screen_top_n=3,
+                fast_pair_limit=1,
+                fast_triplet_limit=1,
+                final_pair_limit=1,
+                final_triplet_limit=1,
+                progress_callback=progress,
+            )
+        self.assertEqual(len(result.single_results), 3)
+        self.assertEqual(len(result.fast_pair_results), 1)
+        self.assertEqual(len(result.final_pair_results), 1)
+        self.assertEqual(len(result.fast_triplet_results), 1)
+        self.assertEqual(len(result.final_triplet_results), 1)
+        self.assertIsNotNone(result.best_single_candidate)
+        self.assertIsNotNone(result.best_two_candidate)
+        self.assertIsNotNone(result.best_three_candidate)
+        self.assertTrue({"single_de", "fast_pairs", "fast_triplets", "final_pairs", "final_triplets"}.issubset(progress_events))
 
 
 if __name__ == "__main__":

@@ -139,7 +139,41 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
 3. точный DE для не более чем 10 лучших пар;
 4. построение карт динамики лучшей двухкомпонентной смеси.
 
-## 5. Запуск по файлу пар
+## 5. Полный batch для одиночных составов, пар и троек
+
+```powershell
+.\.venv\Scripts\python.exe main.py `
+  --mode inverse `
+  --all-compositions `
+  --workers 16 `
+  --screen-top-n 25 `
+  --fast-pair-limit 50 `
+  --fast-triplet-limit 50 `
+  --final-pair-limit 10 `
+  --final-triplet-limit 10 `
+  --verify-best
+```
+
+Этапы полного batch:
+
+```text
+screening 102 порохов
+→ уточнение 25 чистых составов
+→ Fast DE: 50 пар
+→ Fast DE: 50 троек
+→ Final DE: 10 пар
+→ Final DE: 10 троек
+→ три итоговые карты
+```
+
+Для проверки можно временно уменьшить лимиты, например:
+
+```powershell
+--screen-top-n 3 --fast-pair-limit 1 --fast-triplet-limit 1 `
+--final-pair-limit 1 --final-triplet-limit 1 --population 4 --generations 1
+```
+
+## 6. Запуск по файлу пар
 
 Пример `pairs.txt`:
 
@@ -160,7 +194,7 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
   --final-pair-limit 10
 ```
 
-## 6. Сохраняемые результаты
+## 7. Сохраняемые результаты
 
 Для одиночного запуска:
 
@@ -189,6 +223,18 @@ Results/Inverse problem/Tables/fast_pair_results.csv
 Results/Inverse problem/Tables/final_pair_results.csv
 Results/Inverse problem/Other/pairwise_summary.json
 Results/Inverse problem/Other/pairwise_run.log
+```
+
+Для `--all-compositions` дополнительно сохраняются:
+
+```text
+Results/Inverse problem/Tables/single_component_results.csv
+Results/Inverse problem/Tables/fast_triplet_results.csv
+Results/Inverse problem/Tables/final_triplet_results.csv
+Results/Inverse problem/Tables/best_composition_maps.csv
+Results/Inverse problem/Other/all_compositions_summary.json
+Results/Inverse problem/Other/all_compositions_metadata.json
+Results/Inverse problem/Other/all_compositions_run.log
 ```
 
 Если глобальный оптимум является чистым порохом, в

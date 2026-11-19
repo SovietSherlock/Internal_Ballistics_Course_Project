@@ -15,8 +15,13 @@ class ConsoleProgressReporter:
 
     _STAGE_LABELS = {
         "screening": "Screening порохов",
+        "single_de": "Уточнение одиночных составов",
         "fast_de": "Fast DE по парам",
+        "fast_pairs": "Fast DE по парам",
+        "fast_triplets": "Fast DE по тройкам",
         "final_de": "Финальный DE",
+        "final_pairs": "Финальный DE по парам",
+        "final_triplets": "Финальный DE по тройкам",
         "de": "DE поколения",
         "maps": "Карты смеси",
         "final_maps": "Итоговые карты состава",
@@ -59,6 +64,8 @@ class ConsoleProgressReporter:
         suffix: list[str] = [f"ETA {eta}"]
         if details.get("pair"):
             suffix.append(f"pair={details['pair'][0]} + {details['pair'][1]}")
+        if details.get("components"):
+            suffix.append(" + ".join(str(component) for component in details["components"]))
         if details.get("powder"):
             suffix.append(f"powder={details['powder']}")
         if details.get("best_score") is not None:
@@ -134,6 +141,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="запустить screening и пакетную оптимизацию всех пар inverse",
     )
     parser.add_argument(
+        "--all-compositions",
+        action="store_true",
+        help="запустить общий batch для чистых составов, пар и троек inverse",
+    )
+    parser.add_argument(
         "--pair-file",
         type=Path,
         default=None,
@@ -187,6 +199,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="максимальное число пар для точного DE",
     )
     parser.add_argument(
+        "--fast-triplet-limit",
+        type=int,
+        default=50,
+        help="максимальное число троек для сокращённого DE",
+    )
+    parser.add_argument(
+        "--final-triplet-limit",
+        type=int,
+        default=10,
+        help="максимальное число троек для точного DE",
+    )
+    parser.add_argument(
         "--no-save",
         action="store_true",
         help="не сохранять таблицы, графики и диагностические файлы",
@@ -201,10 +225,12 @@ def main(argv: list[str] | None = None) -> int:
         from inverse_optimizer import (
             InverseSearchConfig,
             read_pair_file,
+            run_all_compositions_optimization,
             run_inverse_optimization,
             run_triplet_optimization,
             run_pairwise_optimization,
             save_inverse_optimization,
+            save_all_compositions_optimization,
             save_triplet_optimization,
             save_pairwise_optimization,
             save_inverse_verification,
@@ -222,6 +248,78 @@ def main(argv: list[str] | None = None) -> int:
             crossover_probability=args.de_cr,
         )
         progress = ConsoleProgressReporter()
+        if args.all_compositions:
+            if args.powder_c is not None or args.all_pairs or args.pair_file is not None:
+                raise SystemExit(
+                    "--all-compositions нельзя совмещать с --powder-c, --all-pairs или --pair-file"
+                )
+            print("Сценарий: полный batch для 1-, 2- и 3-компонентных составов")
+            print(
+                f"Screening: top-{args.screen_top_n}; "
+                f"fast pairs={args.fast_pair_limit}; fast triplets={args.fast_triplet_limit}; "
+                f"final pairs={args.final_pair_limit}; final triplets={args.final_triplet_limit}"
+            )
+            batch = run_all_compositions_optimization(
+                config=config,
+                screen_top_n=args.screen_top_n,
+                fast_pair_limit=args.fast_pair_limit,
+                fast_triplet_limit=args.fast_triplet_limit,
+                final_pair_limit=args.final_pair_limit,
+                final_triplet_limit=args.final_triplet_limit,
+                progress_callback=progress,
+            )
+            progress.finish()
+            print(
+                f"Screening: {len(batch.screening.results)} порохов, "
+                f"оставлено {len(batch.screening.top_powders)}"
+            )
+            print(
+                f"Одиночные: {len(batch.single_results)}; "
+                f"пары fast/final={len(batch.fast_pair_results)}/{len(batch.final_pair_results)}; "
+                f"тройки fast/final={len(batch.fast_triplet_results)}/{len(batch.final_triplet_results)}; "
+                f"cache={batch.cache_size}"
+            )
+            print(f"Общее время: {batch.execution_time_s:.3f} с")
+            for candidate, label in (
+                (batch.best_single_candidate, "Лучшая однокомпонентная точка"),
+                (batch.best_two_candidate, "Лучшая двухкомпонентная точка"),
+                (batch.best_three_candidate, "Лучшая трёхкомпонентная точка"),
+            ):
+                if candidate is None:
+                    continue
+                result, evaluation = candidate
+                names = tuple(result.powder_names) if hasattr(result, "powder_names") else (
+                    result.powder_a,
+                    result.powder_b,
+                )
+                fractions = evaluation.fractions or evaluation.point.fractions
+                print(
+                    f"{label}: "
+                    + ", ".join(
+                        f"{name}={100.0 * fraction:.2f}%"
+                        for name, fraction in zip(names, fractions)
+                        if fraction > 1e-12
+                    )
+                    + f", W_pm={evaluation.point.metrics.get('W_pm_plus20_m3')}"
+                )
+            verification = None
+            if args.verify_best and batch.best_overall_candidate is not None:
+                verification = verify_inverse_best(batch.best_overall_candidate[0])
+                print("Проверка повышенной точности: выполнена")
+            if not args.no_save:
+                from inverse_problem import DEFAULT_INVERSE_RESULTS_ROOT
+
+                output_root = args.output_root or DEFAULT_INVERSE_RESULTS_ROOT
+                saved_root = save_all_compositions_optimization(
+                    batch,
+                    output_root,
+                    progress_callback=progress,
+                )
+                progress.finish()
+                print(f"Результаты сохранены: {saved_root}")
+                if verification is not None:
+                    print(f"Проверка сохранена: {save_inverse_verification(verification, output_root)}")
+            return 0
         if args.powder_c is not None:
             if args.all_pairs or args.pair_file is not None:
                 raise SystemExit("--powder-c нельзя совмещать с --all-pairs или --pair-file")
