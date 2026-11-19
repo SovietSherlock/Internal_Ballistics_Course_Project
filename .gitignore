@@ -19,3 +19,11 @@ Results/Direct problem/Tables/reference_comparison.csv
 Results/Direct problem/Tables/**/direct_layers.csv
 Results/Direct problem/Tables/**/direct_summary.csv
 Results/Direct problem/Tables/**/reference_comparison.csv
+
+# Генерируемые результаты анализа чувствительности смеси.
+Results/Inverse problem/Graphs/*.png
+Results/Inverse problem/Tables/*.csv
+Results/Inverse problem/Other/*.json
+Results/Inverse problem/Other/*.json.gz
+Results/Inverse problem/Other/*.npz
+Results/Inverse problem/Other/*.log
