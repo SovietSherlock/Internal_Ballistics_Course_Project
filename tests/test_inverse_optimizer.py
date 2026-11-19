@@ -9,8 +9,11 @@ from inverse_optimizer import (
     InverseJob,
     InverseSearchConfig,
     _decode_vector,
+    _evaluation_cache_key,
     _score_point,
     run_inverse_optimization,
+    run_pairwise_optimization,
+    screen_powders,
 )
 from inverse_problem import MixturePoint
 
@@ -99,6 +102,84 @@ class InverseOptimizerTests(unittest.TestCase):
             ),
         )
         self.assertEqual(first.best_evaluation.score, second.best_evaluation.score)
+
+    def test_cache_key_is_invariant_for_swapped_pure_and_mixed_pairs(self) -> None:
+        config = InverseSearchConfig(workers=1)
+        self.assertEqual(
+            _evaluation_cache_key("A", "B", (5.0, 1.0, 1.0), config),
+            _evaluation_cache_key("B", "A", (5.0, 1.0, 0.0), config),
+        )
+        self.assertEqual(
+            _evaluation_cache_key("A", "B", (5.0, 1.0, 0.25), config),
+            _evaluation_cache_key("B", "A", (5.0, 1.0, 0.75), config),
+        )
+
+    def test_screening_keeps_requested_number_of_powders_and_fast_solver_settings(self) -> None:
+        jobs: list[InverseJob] = []
+
+        def fake_worker(job: InverseJob) -> MixturePoint:
+            jobs.append(job)
+            return synthetic_point(job.alpha, 0.1 + len(job.powder_a) / 100.0, True)
+
+        config = InverseSearchConfig(workers=1)
+        with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
+            screening = screen_powders(("A", "BB", "CCC"), config, top_n=2)
+        self.assertEqual(len(screening.results), 3)
+        self.assertEqual(len(screening.top_powders), 2)
+        self.assertEqual(screening.results[0].probes_count, 12)
+        self.assertTrue(jobs)
+        self.assertTrue(all(job.n_cells == 120 for job in jobs))
+        self.assertTrue(all(job.dt_s == 2e-6 for job in jobs))
+
+    def test_pairwise_run_reuses_external_cache_between_repeated_runs(self) -> None:
+        calls: list[InverseJob] = []
+
+        def fake_worker(job: InverseJob) -> MixturePoint:
+            calls.append(job)
+            objective = abs(job.alpha - 0.5) + abs(job.delta_kg_m3 - 500.0) / 1000.0
+            return synthetic_point(job.alpha, objective, True)
+
+        config = InverseSearchConfig(
+            workers=1,
+            population_size=4,
+            generations=1,
+            stall_generations=2,
+        )
+        cache: dict[tuple[object, ...], MixturePoint] = {}
+        with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
+            first = run_inverse_optimization("A", "B", config, cache=cache)
+            calls_after_first = len(calls)
+            second = run_inverse_optimization("A", "B", config, cache=cache)
+        self.assertGreater(calls_after_first, 0)
+        self.assertEqual(len(calls), calls_after_first)
+        self.assertEqual(
+            first.best_evaluation.point.metrics,
+            second.best_evaluation.point.metrics,
+        )
+
+    def test_pairwise_pipeline_runs_screening_fast_and_final_stages(self) -> None:
+        def fake_worker(job: InverseJob) -> MixturePoint:
+            objective = abs(job.alpha - 0.5) + abs(job.delta_kg_m3 - 500.0) / 1000.0
+            return synthetic_point(job.alpha, objective, True)
+
+        config = InverseSearchConfig(
+            workers=1,
+            population_size=4,
+            generations=1,
+            stall_generations=2,
+        )
+        with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
+            batch = run_pairwise_optimization(
+                ("A", "B", "C"),
+                config,
+                screen_top_n=2,
+                fast_pair_limit=1,
+                final_pair_limit=1,
+            )
+        self.assertEqual(len(batch.screening.results), 3)
+        self.assertEqual(len(batch.fast_results), 1)
+        self.assertEqual(len(batch.final_results), 1)
+        self.assertGreater(batch.cache_size, 0)
 
 
 if __name__ == "__main__":

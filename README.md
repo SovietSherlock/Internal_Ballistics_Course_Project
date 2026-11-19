@@ -17,7 +17,7 @@
 задачи по паре порохов:
 
 ```powershell
-\.venv\Scripts\python.exe main.py --mode inverse `
+.\.venv\Scripts\python.exe main.py --mode inverse `
   --powder-a "17/7" `
   --powder-b "22/1 тр" `
   --workers 16 `
@@ -34,3 +34,18 @@
 Алгоритм оптимизации — `DE/rand/1/bin`, локальное уточнение выполняется
 координатным поиском Хука—Дживса. Результаты сохраняются в
 `Results/Inverse problem/`.
+
+Для ускоренного пакетного перебора сначала ранжируются чистые пороха, затем
+для ограниченного числа пар запускаются быстрый и финальный DE-этапы:
+
+```powershell
+\.venv\Scripts\python.exe main.py --mode inverse --all-pairs `
+  --workers 16 `
+  --screen-top-n 25 `
+  --fast-pair-limit 50 `
+  --final-pair-limit 10
+```
+
+Ограниченный список пар можно передать через `--pair-file`; формат строки —
+`порох_A,порох_B`. Для всех этапов пакетного запуска используется единый пул
+процессов и общий кэш.

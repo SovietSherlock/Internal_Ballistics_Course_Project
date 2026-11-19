@@ -17,13 +17,16 @@ import math
 import platform
 import random
 import sys
+import threading
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from direct_problem import run_direct_problem
+from pyballistics import get_powder_names
 from inverse_problem import (
     DEFAULT_INVERSE_RESULTS_ROOT,
     MixturePoint,
@@ -57,6 +60,15 @@ DEFAULT_DE_GENERATIONS = 40
 DEFAULT_DE_F = 0.6
 DEFAULT_DE_CR = 0.8
 DEFAULT_DE_STALL_GENERATIONS = 8
+DEFAULT_SCREEN_TOP_POWDERS = 25
+DEFAULT_FAST_PAIR_LIMIT = 50
+DEFAULT_FINAL_PAIR_LIMIT = 10
+SCREENING_N_CELLS = 120
+SCREENING_DT_S = 2e-6
+FAST_ALPHA_STEP = 0.025
+FAST_POPULATION = 12
+FAST_GENERATIONS = 15
+FAST_STALL_GENERATIONS = 4
 
 TARGET_VELOCITY_M_S = 700.0
 MAX_BARREL_LENGTH_M = 7.62
@@ -108,6 +120,8 @@ class InverseSearchConfig:
     dt_s: float = 1e-6
     integration_method: str = "rk4"
     steps_max: int = 100_000
+    screening_n_cells: int = SCREENING_N_CELLS
+    screening_dt_s: float = SCREENING_DT_S
 
     @property
     def delta_values(self) -> tuple[float, ...]:
@@ -135,6 +149,10 @@ class InverseSearchConfig:
             raise SensitivityInputError("DE F должен находиться в интервале (0, 2]")
         if not 0 <= self.crossover_probability <= 1:
             raise SensitivityInputError("DE CR должен находиться в интервале [0, 1]")
+        if not isinstance(self.screening_n_cells, int) or self.screening_n_cells <= 0:
+            raise SensitivityInputError("screening_n_cells должен быть положительным целым числом")
+        if not math.isfinite(self.screening_dt_s) or self.screening_dt_s <= 0:
+            raise SensitivityInputError("screening_dt_s должен быть положительным числом")
         if self.temperatures_k != TEMPERATURES_K:
             raise SensitivityInputError("Обратная задача должна использовать два режима T0")
         _ = self.delta_values
@@ -150,6 +168,7 @@ class InverseSearchConfig:
             "omega_over_q_step": self.charge_ratio_step,
             "omega_over_q_values": list(self.charge_ratio_values),
             "alpha_range": [self.alpha_min, self.alpha_max],
+            "alpha_step": self.alpha_step,
             "alpha_final_step": self.alpha_step,
             "temperatures_K": list(self.temperatures_k),
             "workers": self.workers,
@@ -163,6 +182,8 @@ class InverseSearchConfig:
             "CFL": self.cfl,
             "dt_s": self.dt_s,
             "integration_method": self.integration_method,
+            "screening_n_cells": self.screening_n_cells,
+            "screening_dt_s": self.screening_dt_s,
         }
 
 
@@ -381,35 +402,118 @@ def _mutate_and_crossover(
     return tuple(trial)  # type: ignore[return-value]
 
 
+def _evaluation_cache_key(
+    powder_a: str,
+    powder_b: str,
+    decoded: Sequence[float],
+    config: InverseSearchConfig,
+) -> tuple[Any, ...]:
+    """Сформировать канонический ключ общего кэша между парами."""
+    alpha = decoded[2]
+    fractions = ((powder_a, alpha), (powder_b, 1.0 - alpha))
+    active = tuple(
+        sorted((name, round(fraction, 12)) for name, fraction in fractions if fraction > 1e-12)
+    )
+    return (
+        active,
+        round(decoded[0], 9),
+        round(decoded[1], 9),
+        config.n_cells,
+        round(config.cfl, 9),
+        round(config.dt_s, 12),
+        config.integration_method,
+        config.steps_max,
+        tuple(round(value, 6) for value in TEMPERATURES_K),
+    )
+
+
+def _canonicalize_point(
+    point: MixturePoint,
+    powder_a: str,
+    powder_b: str,
+    decoded: Sequence[float],
+) -> MixturePoint:
+    """Сохранить точку в кэше с каноническим порядком компонентов."""
+    alpha = decoded[2]
+    fractions_by_name = {powder_a: alpha, powder_b: 1.0 - alpha}
+    names = tuple(sorted(fractions_by_name))
+    fractions = tuple(fractions_by_name[name] for name in names)
+    total_charge = sum(point.masses_kg)
+    return replace(
+        point,
+        component_names=names,
+        fractions=fractions,
+        masses_kg=tuple(total_charge * fraction for fraction in fractions),
+    )
+
+
+def _adapt_cached_point(
+    point: MixturePoint,
+    powder_a: str,
+    powder_b: str,
+    decoded: Sequence[float],
+) -> MixturePoint:
+    """Вернуть закэшированную точку в порядке текущей пары."""
+    alpha = decoded[2]
+    total_charge = sum(point.masses_kg)
+    return replace(
+        point,
+        component_names=(powder_a, powder_b),
+        fractions=(alpha, 1.0 - alpha),
+        masses_kg=(total_charge * alpha, total_charge * (1.0 - alpha)),
+    )
+
+
 def _evaluate_vectors(
     vectors: Sequence[Sequence[float]],
     powder_a: str,
     powder_b: str,
     config: InverseSearchConfig,
-    cache: dict[tuple[float, float, float], MixturePoint],
-    executor: ProcessPoolExecutor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    executor: Executor | None,
     generation: int,
     source: str,
+    cache_lock: threading.Lock | None = None,
 ) -> list[InverseEvaluation]:
     """Рассчитать пакет проб с устранением дублей и кэшем."""
     decoded = [_decode_vector(vector, config) for vector in vectors]
-    missing: dict[tuple[float, float, float], tuple[float, float, float]] = {}
+    missing: dict[tuple[Any, ...], tuple[float, float, float]] = {}
     for item in decoded:
-        key = _vector_key(item)
-        if key not in cache:
+        key = _evaluation_cache_key(powder_a, powder_b, item, config)
+        if cache_lock:
+            with cache_lock:
+                present = key in cache
+        else:
+            present = key in cache
+        if not present:
             missing[key] = item
 
     if missing:
         jobs = [_make_job(powder_a, powder_b, item, config) for item in missing.values()]
-        points = list(executor.map(_evaluate_inverse_job, jobs)) if executor else [
-            _evaluate_inverse_job(job) for job in jobs
+        if executor:
+            futures = [executor.submit(_evaluate_inverse_job, job) for job in jobs]
+            points = [future.result() for future in futures]
+        else:
+            points = [_evaluate_inverse_job(job) for job in jobs]
+        canonical_points = [
+            _canonicalize_point(point, powder_a, powder_b, item)
+            for point, item in zip(points, missing.values())
         ]
-        cache.update(zip(missing, points))
+        if cache_lock:
+            with cache_lock:
+                cache.update(zip(missing, canonical_points))
+        else:
+            cache.update(zip(missing, canonical_points))
 
     evaluations: list[InverseEvaluation] = []
     for item in decoded:
-        key = _vector_key(item)
-        point = cache[key]
+        key = _evaluation_cache_key(powder_a, powder_b, item, config)
+        if cache_lock:
+            with cache_lock:
+                cached_point = cache[key]
+        else:
+            cached_point = cache[key]
+        point = _adapt_cached_point(cached_point, powder_a, powder_b, item)
         score, violation = _score_point(point)
         evaluations.append(
             InverseEvaluation(
@@ -436,9 +540,10 @@ def _local_refinement(
     powder_a: str,
     powder_b: str,
     config: InverseSearchConfig,
-    cache: dict[tuple[float, float, float], MixturePoint],
-    executor: ProcessPoolExecutor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    executor: Executor | None,
     evaluations: list[InverseEvaluation],
+    cache_lock: threading.Lock | None = None,
 ) -> InverseEvaluation:
     """Выполнить локальное координатное уточнение Хука—Дживса."""
     current = start
@@ -466,6 +571,7 @@ def _local_refinement(
             executor,
             generation=iteration,
             source="hooke_jeeves",
+            cache_lock=cache_lock,
         )
         evaluations.extend(probes)
         candidate = min(probes, key=lambda item: item.score)
@@ -480,22 +586,32 @@ def run_inverse_optimization(
     powder_a: str,
     powder_b: str,
     config: InverseSearchConfig | None = None,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
 ) -> InverseOptimizationResult:
-    """Запустить DE/rand/1/bin и локальное уточнение для пары порохов."""
+    """Запустить DE/rand/1/bin и локальное уточнение для пары порохов.
+
+    ``executor`` и ``cache`` можно передать из пакетного запуска. Тогда все
+    пары используют один процессный пул и общий кэш прямых расчётов.
+    """
     config = config or InverseSearchConfig()
     config.validate()
     if not powder_a or not powder_b or powder_a == powder_b:
         raise SensitivityInputError("Нужно указать две разные марки пороха")
 
     started = time.perf_counter()
-    cache: dict[tuple[float, float, float], MixturePoint] = {}
+    shared_cache = cache if cache is not None else {}
+    owns_executor = executor is None and config.workers > 1
+    worker_executor = (
+        ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
+    )
+    shared_cache_lock = cache_lock or threading.Lock()
     evaluations: list[InverseEvaluation] = []
     history: list[dict[str, Any]] = []
     population = _initial_population(config)
     rng = random.Random(config.seed)
-    executor: ProcessPoolExecutor | None = None
-    if config.workers > 1:
-        executor = ProcessPoolExecutor(max_workers=config.workers)
 
     try:
         current = _evaluate_vectors(
@@ -503,10 +619,11 @@ def run_inverse_optimization(
             powder_a,
             powder_b,
             config,
-            cache,
-            executor,
+            shared_cache,
+            worker_executor,
             generation=0,
             source="initial_population",
+            cache_lock=shared_cache_lock,
         )
         evaluations.extend(current)
         global_best = min(current, key=lambda item: item.score)
@@ -527,10 +644,11 @@ def run_inverse_optimization(
                 powder_a,
                 powder_b,
                 config,
-                cache,
-                executor,
+                shared_cache,
+                worker_executor,
                 generation=generation,
                 source="de_trial",
+                cache_lock=shared_cache_lock,
             )
             evaluations.extend(trial_evaluations)
             next_population: list[tuple[float, float, float]] = []
@@ -570,7 +688,7 @@ def run_inverse_optimization(
                     "best_Delta_kg_m3": global_best.delta_kg_m3,
                     "best_omega_over_q": global_best.charge_ratio,
                     "best_alpha": global_best.alpha,
-                    "cache_size": len(cache),
+                    "cache_size": len(shared_cache),
                     "stall_generations": stall,
                 }
             )
@@ -582,9 +700,10 @@ def run_inverse_optimization(
             powder_a,
             powder_b,
             config,
-            cache,
-            executor,
+            shared_cache,
+            worker_executor,
             evaluations,
+            cache_lock=shared_cache_lock,
         )
         if global_best.point.feasible and (
             best_feasible is None or _better(global_best, best_feasible)
@@ -592,8 +711,8 @@ def run_inverse_optimization(
             best_feasible = global_best
         stop_reason = "stall" if history and history[-1]["stall_generations"] >= config.stall_generations else "generations_max"
     finally:
-        if executor is not None:
-            executor.shutdown(wait=True)
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
 
     return InverseOptimizationResult(
         powder_a=powder_a,
@@ -606,6 +725,391 @@ def run_inverse_optimization(
         stop_reason=stop_reason,
         execution_time_s=time.perf_counter() - started,
     )
+
+
+@dataclass
+class PowderScreeningResult:
+    """Лучший быстрый расчёт для одного чистого пороха."""
+
+    powder_name: str
+    best_evaluation: InverseEvaluation
+    probes_count: int
+
+    def to_row(self, rank: int) -> dict[str, Any]:
+        """Преобразовать результат screening в строку таблицы."""
+        row = self.best_evaluation.to_row(
+            self.powder_name,
+            self.best_evaluation.point.component_names[-1],
+            True,
+        )
+        row.update(
+            {
+                "screening_rank": rank,
+                "screening_powder": self.powder_name,
+                "screening_probes": self.probes_count,
+                "screening_score": self.best_evaluation.score,
+            }
+        )
+        return row
+
+
+@dataclass
+class PowderScreeningRun:
+    """Полный результат предварительного отбора чистых порохов."""
+
+    results: list[PowderScreeningResult]
+    top_powders: tuple[str, ...]
+    top_n: int
+    execution_time_s: float
+
+    def summary(self) -> dict[str, Any]:
+        """Сформировать краткую сводку screening."""
+        return {
+            "top_n": self.top_n,
+            "top_powders": list(self.top_powders),
+            "execution_time_s": self.execution_time_s,
+            "powders_count": len(self.results),
+            "results": [item.to_row(index) for index, item in enumerate(self.results, 1)],
+        }
+
+
+@dataclass
+class PairwiseOptimizationResult:
+    """Итог пакетного screening, быстрого и финального DE-этапов."""
+
+    config: InverseSearchConfig
+    screening: PowderScreeningRun
+    candidate_pairs: list[tuple[str, str]]
+    fast_results: list[InverseOptimizationResult]
+    final_results: list[InverseOptimizationResult]
+    cache_size: int
+    execution_time_s: float
+
+    @property
+    def best_final_result(self) -> InverseOptimizationResult | None:
+        """Лучший результат среди финальных пар."""
+        if not self.final_results:
+            return None
+        return min(self.final_results, key=_result_score)
+
+    def summary(self) -> dict[str, Any]:
+        """Сформировать JSON-совместимую сводку пакетного запуска."""
+        return {
+            "config": self.config.to_dict(),
+            "top_powders": list(self.screening.top_powders),
+            "candidate_pairs": [list(pair) for pair in self.candidate_pairs],
+            "screening_count": len(self.screening.results),
+            "fast_pairs_count": len(self.fast_results),
+            "final_pairs_count": len(self.final_results),
+            "cache_size": self.cache_size,
+            "execution_time_s": self.execution_time_s,
+            "best_final": (
+                _optimization_row(self.best_final_result, "final")
+                if self.best_final_result is not None
+                else None
+            ),
+        }
+
+
+def _representative_indices(length: int, count: int) -> tuple[int, ...]:
+    """Выбрать равномерные индексы для дешёвого screening."""
+    if length <= 0 or count <= 0:
+        return ()
+    if length <= count:
+        return tuple(range(length))
+    indices = {
+        round(index * (length - 1) / (count - 1))
+        for index in range(count)
+    }
+    return tuple(sorted(indices))
+
+
+def _screening_vectors(config: InverseSearchConfig) -> list[tuple[float, float, float]]:
+    """Сформировать редкую сетку screening по Delta и omega/q."""
+    delta_indices = _representative_indices(len(config.delta_values), 4)
+    ratio_indices = _representative_indices(len(config.charge_ratio_values), 3)
+    return [
+        (float(delta_index), float(ratio_index), 1.0)
+        for delta_index in delta_indices
+        for ratio_index in ratio_indices
+    ]
+
+
+def _screening_config(config: InverseSearchConfig) -> InverseSearchConfig:
+    """Получить параметры дешёвого прямого расчёта screening."""
+    return replace(
+        config,
+        alpha_step=FAST_ALPHA_STEP,
+        n_cells=config.screening_n_cells,
+        dt_s=config.screening_dt_s,
+        population_size=FAST_POPULATION,
+        generations=FAST_GENERATIONS,
+        stall_generations=FAST_STALL_GENERATIONS,
+    )
+
+
+def _validate_powder_names(powders: Sequence[str]) -> tuple[str, ...]:
+    """Проверить и дедуплицировать список марок пороха."""
+    names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
+    if len(names) < 2:
+        raise SensitivityInputError("Для пакетной обратной задачи нужны минимум два пороха")
+    return names
+
+
+def screen_powders(
+    powders: Sequence[str] | None = None,
+    config: InverseSearchConfig | None = None,
+    *,
+    top_n: int = DEFAULT_SCREEN_TOP_POWDERS,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+) -> PowderScreeningRun:
+    """Быстро ранжировать чистые пороха и оставить ``top_n`` кандидатов.
+
+    Для каждого порошка выполняются 12 точек редкой сетки
+    ``Delta``/``omega/q`` с ``n_cells=120`` и ``dt=2e-6``. Нулевой второй
+    компонент передаётся только как технический элемент контракта смеси и не
+    попадает в прямой расчёт.
+    """
+    config = config or InverseSearchConfig()
+    config.validate()
+    if not isinstance(top_n, int) or top_n <= 0:
+        raise SensitivityInputError("top_n screening должен быть положительным целым числом")
+    names = _validate_powder_names(
+        powders if powders is not None else get_powder_names()
+    )
+    screening_config = _screening_config(config)
+    screening_vectors = _screening_vectors(screening_config)
+    reference_powder = names[0]
+    started = time.perf_counter()
+    shared_cache = cache if cache is not None else {}
+    shared_cache_lock = cache_lock or threading.Lock()
+    owns_executor = executor is None and config.workers > 1
+    worker_executor = (
+        ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
+    )
+    results: list[PowderScreeningResult] = []
+
+    try:
+        for powder_name in names:
+            probe_powder = names[1] if powder_name == reference_powder else reference_powder
+            evaluations = _evaluate_vectors(
+                screening_vectors,
+                powder_name,
+                probe_powder,
+                screening_config,
+                shared_cache,
+                worker_executor,
+                generation=0,
+                source="powder_screening",
+                cache_lock=shared_cache_lock,
+            )
+            best = min(evaluations, key=lambda item: item.score)
+            results.append(
+                PowderScreeningResult(
+                    powder_name=powder_name,
+                    best_evaluation=best,
+                    probes_count=len(evaluations),
+                )
+            )
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+
+    results.sort(key=lambda item: (item.best_evaluation.score, item.powder_name))
+    selected = tuple(item.powder_name for item in results[: min(top_n, len(results))])
+    return PowderScreeningRun(
+        results=results,
+        top_powders=selected,
+        top_n=min(top_n, len(results)),
+        execution_time_s=time.perf_counter() - started,
+    )
+
+
+def _result_score(result: InverseOptimizationResult) -> float:
+    """Получить score допустимого результата или штрафного кандидата."""
+    return (result.best_feasible or result.best_evaluation).score
+
+
+def _optimization_row(
+    result: InverseOptimizationResult,
+    stage: str,
+) -> dict[str, Any]:
+    """Преобразовать результат одной пары в компактную batch-строку."""
+    best = result.best_feasible or result.best_evaluation
+    row = best.to_row(result.powder_a, result.powder_b, True)
+    row.update(
+        {
+            "stage": stage,
+            "stop_reason": result.stop_reason,
+            "execution_time_s": result.execution_time_s,
+            "evaluations_count": len(result.evaluations),
+        }
+    )
+    return row
+
+
+def _unique_pairs(pairs: Iterable[Sequence[str]]) -> list[tuple[str, str]]:
+    """Нормализовать список пар без учёта порядка компонентов."""
+    unique: list[tuple[str, str]] = []
+    seen: set[frozenset[str]] = set()
+    for pair in pairs:
+        if len(pair) != 2:
+            raise SensitivityInputError("Каждая пара должна содержать ровно два пороха")
+        first, second = (str(pair[0]).strip(), str(pair[1]).strip())
+        if not first or not second or first == second:
+            raise SensitivityInputError("Пара должна содержать две разные марки пороха")
+        marker = frozenset((first, second))
+        if marker not in seen:
+            seen.add(marker)
+            unique.append((first, second))
+    return unique
+
+
+def read_pair_file(path: Path) -> list[tuple[str, str]]:
+    """Прочитать пары из текстового файла ``powder_a,powder_b``."""
+    pairs: list[tuple[str, str]] = []
+    for line_number, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        separator = "," if "," in line else ";" if ";" in line else "\t"
+        parts = [part.strip() for part in line.split(separator)]
+        if len(parts) != 2:
+            raise SensitivityInputError(
+                f"Некорректная пара в {path}, строка {line_number}: ожидаются две марки"
+            )
+        pairs.append((parts[0], parts[1]))
+    result = _unique_pairs(pairs)
+    if not result:
+        raise SensitivityInputError(f"Файл пар {path} не содержит ни одной пары")
+    return result
+
+
+def run_pairwise_optimization(
+    powders: Sequence[str] | None = None,
+    config: InverseSearchConfig | None = None,
+    *,
+    candidate_pairs: Sequence[Sequence[str]] | None = None,
+    screen_top_n: int = DEFAULT_SCREEN_TOP_POWDERS,
+    fast_pair_limit: int = DEFAULT_FAST_PAIR_LIMIT,
+    final_pair_limit: int = DEFAULT_FINAL_PAIR_LIMIT,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+) -> PairwiseOptimizationResult:
+    """Выполнить screening, сокращённый DE и точный DE для лучших пар.
+
+    Все этапы получают один ``ProcessPoolExecutor``. Расчёты разных пар
+    координируются потоками, а дорогая функция цели остаётся в общем пуле из
+    ``config.workers`` процессов.
+    """
+    config = config or InverseSearchConfig()
+    config.validate()
+    for value, label in (
+        (screen_top_n, "screen_top_n"),
+        (fast_pair_limit, "fast_pair_limit"),
+        (final_pair_limit, "final_pair_limit"),
+    ):
+        if not isinstance(value, int) or value <= 0:
+            raise SensitivityInputError(f"{label} должен быть положительным целым числом")
+
+    explicit_pairs = _unique_pairs(candidate_pairs or ()) if candidate_pairs is not None else None
+    if powders is None:
+        powder_names = (
+            tuple(dict.fromkeys(name for pair in explicit_pairs for name in pair))
+            if explicit_pairs
+            else tuple(get_powder_names())
+        )
+    else:
+        powder_names = tuple(powders)
+    powder_names = _validate_powder_names(powder_names)
+    if explicit_pairs:
+        missing_names = {
+            name for pair in explicit_pairs for name in pair if name not in powder_names
+        }
+        if missing_names:
+            raise SensitivityInputError(
+                "В pair-файле есть марки, отсутствующие в списке порошков: "
+                + ", ".join(sorted(missing_names))
+            )
+
+    started = time.perf_counter()
+    shared_cache = cache if cache is not None else {}
+    shared_cache_lock = cache_lock or threading.Lock()
+    owns_executor = executor is None and config.workers > 1
+    worker_executor = (
+        ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
+    )
+    try:
+        screening = screen_powders(
+            powder_names,
+            config,
+            top_n=screen_top_n,
+            executor=worker_executor,
+            cache=shared_cache,
+            cache_lock=shared_cache_lock,
+        )
+        if explicit_pairs is not None:
+            pairs = list(explicit_pairs)
+        else:
+            pairs = list(combinations(screening.top_powders, 2))
+        pairs = pairs[:fast_pair_limit]
+
+        fast_config = _screening_config(config)
+
+        def run_fast(index_pair: tuple[int, tuple[str, str]]) -> InverseOptimizationResult:
+            index, pair = index_pair
+            return run_inverse_optimization(
+                pair[0],
+                pair[1],
+                replace(fast_config, seed=config.seed + index),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=shared_cache_lock,
+            )
+
+        fast_results: list[InverseOptimizationResult] = []
+        if pairs:
+            with ThreadPoolExecutor(max_workers=min(config.workers, len(pairs))) as pair_pool:
+                fast_results = list(pair_pool.map(run_fast, enumerate(pairs)))
+
+        final_candidates = sorted(
+            zip(pairs, fast_results),
+            key=lambda item: (_result_score(item[1]), item[0]),
+        )[:final_pair_limit]
+        final_pairs = [pair for pair, _ in final_candidates]
+        final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
+
+        def run_final(index_pair: tuple[int, tuple[str, str]]) -> InverseOptimizationResult:
+            index, pair = index_pair
+            return run_inverse_optimization(
+                pair[0],
+                pair[1],
+                replace(final_config, seed=config.seed + 10_000 + index),
+                executor=worker_executor,
+                cache=shared_cache,
+                cache_lock=shared_cache_lock,
+            )
+
+        final_results: list[InverseOptimizationResult] = []
+        if final_pairs:
+            with ThreadPoolExecutor(max_workers=min(config.workers, len(final_pairs))) as pair_pool:
+                final_results = list(pair_pool.map(run_final, enumerate(final_pairs)))
+
+        return PairwiseOptimizationResult(
+            config=config,
+            screening=screening,
+            candidate_pairs=pairs,
+            fast_results=fast_results,
+            final_results=final_results,
+            cache_size=len(shared_cache),
+            execution_time_s=time.perf_counter() - started,
+        )
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
 
 
 def _write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
@@ -767,6 +1271,59 @@ def save_inverse_optimization(
         )
 
     _save_optimizer_graphs(graphs_dir, result)
+    return output_root
+
+
+def save_pairwise_optimization(
+    result: PairwiseOptimizationResult,
+    output_root: Path = DEFAULT_INVERSE_RESULTS_ROOT,
+) -> Path:
+    """Сохранить пакетные screening-, fast- и final-таблицы."""
+    tables_dir = output_root / "Tables"
+    other_dir = output_root / "Other"
+    tables_dir.mkdir(parents=True, exist_ok=True)
+    other_dir.mkdir(parents=True, exist_ok=True)
+
+    _write_csv(
+        tables_dir / "powder_screening.csv",
+        [item.to_row(index) for index, item in enumerate(result.screening.results, 1)],
+    )
+    _write_csv(
+        tables_dir / "fast_pair_results.csv",
+        [_optimization_row(item, "fast") for item in result.fast_results],
+    )
+    _write_csv(
+        tables_dir / "final_pair_results.csv",
+        [_optimization_row(item, "final") for item in result.final_results],
+    )
+    _write_json(other_dir / "pairwise_summary.json", result.summary())
+    _write_json(
+        other_dir / "pairwise_run_metadata.json",
+        {
+            "workers": result.config.workers,
+            "seed": result.config.seed,
+            "screen_top_n": result.screening.top_n,
+            "fast_pair_limit": len(result.fast_results),
+            "final_pair_limit": len(result.final_results),
+            "cache_size": result.cache_size,
+            "execution_time_s": result.execution_time_s,
+            "config": result.config.to_dict(),
+        },
+    )
+    (other_dir / "pairwise_run.log").write_text(
+        "\n".join(
+            [
+                f"screening_count={len(result.screening.results)}",
+                f"top_powders={len(result.screening.top_powders)}",
+                f"fast_pairs={len(result.fast_results)}",
+                f"final_pairs={len(result.final_results)}",
+                f"cache_size={result.cache_size}",
+                f"execution_time_s={result.execution_time_s}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return output_root
 
 
