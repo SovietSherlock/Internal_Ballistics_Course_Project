@@ -49,3 +49,10 @@
 Ограниченный список пар можно передать через `--pair-file`; формат строки —
 `порох_A,порох_B`. Для всех этапов пакетного запуска используется единый пул
 процессов и общий кэш.
+
+Для лучшей двухкомпонентной смеси дополнительно сохраняются три карты
+динамики `W_pm(Delta, omega/q)`:
+`mixture_progression_initial.png`,
+`mixture_progression_intermediate.png` и
+`mixture_progression_final.png`, а также их объединённый вариант
+`mixture_progression.png`.

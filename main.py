@@ -169,6 +169,15 @@ def main(argv: list[str] | None = None) -> int:
                     f"Delta={best.delta_kg_m3:g}, omega/q={best.charge_ratio:g}, "
                     f"alpha={best.alpha:g}, W_pm={best.point.metrics.get('W_pm_plus20_m3')}"
                 )
+            if batch.best_two_component_result is not None:
+                mixture = batch.best_two_component_result.best_two_component_example
+                print(
+                    "Лучшая расчётная двухкомпонентная точка: "
+                    f"{batch.best_two_component_result.powder_a} + "
+                    f"{batch.best_two_component_result.powder_b}, "
+                    f"alpha={mixture.alpha:g}, "
+                    f"W_pm={mixture.point.metrics.get('W_pm_plus20_m3')}"
+                )
             if not args.no_save:
                 from inverse_problem import DEFAULT_INVERSE_RESULTS_ROOT
 
@@ -208,6 +217,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         if best.point.metrics.get("W_pm_plus20_m3") is not None:
             print(f"W_pm: {best.point.metrics['W_pm_plus20_m3']:.8g} м^3")
+        if result.best_two_component_example is not None:
+            mixture = result.best_two_component_example
+            label = (
+                "Лучшая допустимая двухкомпонентная смесь"
+                if mixture.point.feasible
+                else "Лучшая расчётная двухкомпонентная точка (недопустима)"
+            )
+            print(
+                f"{label}: "
+                f"alpha={mixture.alpha:g}, "
+                f"W_pm={mixture.point.metrics.get('W_pm_plus20_m3'):.8g} м^3"
+            )
         verification = verify_inverse_best(result) if args.verify_best else None
         if args.verify_best:
             print("Проверка повышенной точности: выполнена")

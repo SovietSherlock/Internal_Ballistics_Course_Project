@@ -11,6 +11,7 @@ from inverse_optimizer import (
     _decode_vector,
     _evaluation_cache_key,
     _score_point,
+    build_mixture_progression,
     run_inverse_optimization,
     run_pairwise_optimization,
     screen_powders,
@@ -180,6 +181,27 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertEqual(len(batch.fast_results), 1)
         self.assertEqual(len(batch.final_results), 1)
         self.assertGreater(batch.cache_size, 0)
+
+    def test_mixture_progression_contains_three_maps_and_criterion_values(self) -> None:
+        def fake_worker(job: InverseJob) -> MixturePoint:
+            objective = (
+                abs(job.delta_kg_m3 - 500.0) / 1000.0
+                + abs(job.charge_ratio - 0.30)
+                + abs(job.alpha - 0.4)
+            )
+            return synthetic_point(job.alpha, objective, True)
+
+        config = InverseSearchConfig(workers=1, population_size=4, generations=2)
+        with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
+            result = run_inverse_optimization("A", "B", config)
+            progression = build_mixture_progression(result)
+        self.assertEqual(progression.target_kind, "best_two_component")
+        self.assertEqual(len(progression.snapshots), 3)
+        self.assertTrue(all(len(snapshot.rows) == 14 * 8 for snapshot in progression.snapshots))
+        self.assertTrue(
+            all("criterion_W_pm_plus20_m3" in row for row in progression.table_rows())
+        )
+        self.assertEqual(progression.component_2, "A")
 
 
 if __name__ == "__main__":

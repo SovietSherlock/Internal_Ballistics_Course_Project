@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -258,6 +258,21 @@ class InverseEvaluation:
         return row
 
 
+@dataclass(frozen=True)
+class OptimizationSnapshot:
+    """Состояние лучшего найденного решения на одном этапе DE."""
+
+    generation: int
+    phase: str
+    evaluation: InverseEvaluation
+
+    def to_row(self, powder_a: str, powder_b: str) -> dict[str, Any]:
+        """Преобразовать снимок в строку таблицы динамики."""
+        row = self.evaluation.to_row(powder_a, powder_b, True)
+        row.update({"snapshot_phase": self.phase, "snapshot_generation": self.generation})
+        return row
+
+
 @dataclass
 class InverseOptimizationResult:
     """Результат DE и последующего локального уточнения."""
@@ -271,6 +286,21 @@ class InverseOptimizationResult:
     best_feasible: InverseEvaluation | None
     stop_reason: str
     execution_time_s: float
+    progression_snapshots: list[OptimizationSnapshot] = field(default_factory=list, repr=False)
+    evaluation_cache: dict[tuple[Any, ...], MixturePoint] = field(
+        default_factory=dict,
+        repr=False,
+    )
+
+    @property
+    def best_two_component(self) -> InverseEvaluation | None:
+        """Лучшее допустимое решение с двумя положительными долями."""
+        return _best_two_component_evaluation(self)
+
+    @property
+    def best_two_component_example(self) -> InverseEvaluation | None:
+        """Лучшее допустимое или расчётное внутреннее решение смеси."""
+        return _best_two_component_example(self)
 
     def summary(self) -> dict[str, Any]:
         """Краткая сериализуемая сводка."""
@@ -287,6 +317,28 @@ class InverseOptimizationResult:
                 if self.best_feasible
                 else None
             ),
+            "best_two_component": (
+                _best_two_component_evaluation(self).to_row(
+                    self.powder_a,
+                    self.powder_b,
+                    True,
+                )
+                if _best_two_component_evaluation(self)
+                else None
+            ),
+            "best_two_component_example": (
+                _best_two_component_example(self).to_row(
+                    self.powder_a,
+                    self.powder_b,
+                    True,
+                )
+                if _best_two_component_example(self)
+                else None
+            ),
+            "progression": [
+                snapshot.to_row(self.powder_a, self.powder_b)
+                for snapshot in self.progression_snapshots
+            ],
         }
 
 
@@ -632,6 +684,13 @@ def run_inverse_optimization(
             key=lambda item: item.score,
             default=None,
         )
+        progression_snapshots = [
+            OptimizationSnapshot(
+                generation=0,
+                phase="initial_population",
+                evaluation=global_best,
+            )
+        ]
         stall = 0
 
         for generation in range(1, config.generations + 1):
@@ -692,6 +751,13 @@ def run_inverse_optimization(
                     "stall_generations": stall,
                 }
             )
+            progression_snapshots.append(
+                OptimizationSnapshot(
+                    generation=generation,
+                    phase="de_generation",
+                    evaluation=global_best,
+                )
+            )
             if stall >= config.stall_generations:
                 break
 
@@ -709,6 +775,13 @@ def run_inverse_optimization(
             best_feasible is None or _better(global_best, best_feasible)
         ):
             best_feasible = global_best
+        progression_snapshots.append(
+            OptimizationSnapshot(
+                generation=(history[-1]["generation"] if history else 0),
+                phase="final_refinement",
+                evaluation=global_best,
+            )
+        )
         stop_reason = "stall" if history and history[-1]["stall_generations"] >= config.stall_generations else "generations_max"
     finally:
         if owns_executor and worker_executor is not None:
@@ -724,6 +797,8 @@ def run_inverse_optimization(
         best_feasible=best_feasible,
         stop_reason=stop_reason,
         execution_time_s=time.perf_counter() - started,
+        progression_snapshots=progression_snapshots,
+        evaluation_cache=shared_cache,
     )
 
 
@@ -792,6 +867,23 @@ class PairwiseOptimizationResult:
             return None
         return min(self.final_results, key=_result_score)
 
+    @property
+    def best_two_component_result(self) -> InverseOptimizationResult | None:
+        """Лучшая финальная пара со строго внутренним составом смеси."""
+        candidates = [
+            result
+            for result in self.final_results
+            if _best_two_component_example(result) is not None
+        ]
+        if not candidates:
+            return None
+        return min(
+            candidates,
+            key=lambda result: _two_component_example_sort_key(
+                _best_two_component_example(result)
+            ),
+        )
+
     def summary(self) -> dict[str, Any]:
         """Сформировать JSON-совместимую сводку пакетного запуска."""
         return {
@@ -808,7 +900,339 @@ class PairwiseOptimizationResult:
                 if self.best_final_result is not None
                 else None
             ),
+            "best_two_component": (
+                _optimization_row(
+                    self.best_two_component_result,
+                    "final_two_component",
+                    _best_two_component_example(self.best_two_component_result),
+                )
+                if self.best_two_component_result is not None
+                else None
+            ),
         }
+
+
+@dataclass
+class CriterionMapSnapshot:
+    """Карта значения критерия для одного состояния DE."""
+
+    stage: str
+    generation: int
+    alpha_component_a: float
+    component_2_fraction: float
+    evaluation: InverseEvaluation
+    rows: list[dict[str, Any]]
+
+
+@dataclass
+class MixtureProgression:
+    """Три карты динамики состава лучшей двухкомпонентной смеси."""
+
+    powder_a: str
+    powder_b: str
+    component_1: str
+    component_2: str
+    target_kind: str
+    target_evaluation: InverseEvaluation
+    snapshots: list[CriterionMapSnapshot]
+
+    def table_rows(self) -> list[dict[str, Any]]:
+        """Объединить точки трёх карт в строки CSV."""
+        rows: list[dict[str, Any]] = []
+        for snapshot in self.snapshots:
+            rows.extend(snapshot.rows)
+        return rows
+
+    def summary(self) -> dict[str, Any]:
+        """Сформировать JSON-сводку прогрессии."""
+        target = self.target_evaluation
+        return {
+            "powder_a": self.powder_a,
+            "powder_b": self.powder_b,
+            "component_1": self.component_1,
+            "component_2": self.component_2,
+            "target_kind": self.target_kind,
+            "target": {
+                "Delta_kg_m3": target.delta_kg_m3,
+                "omega_over_q": target.charge_ratio,
+                "alpha_component_a": target.alpha,
+                "component_2_fraction": self._component_2_fraction(target.alpha),
+                "component_2_percent": 100.0 * self._component_2_fraction(target.alpha),
+                "W_pm_plus20_m3": target.point.metrics.get("W_pm_plus20_m3"),
+                "feasible": target.point.feasible,
+            },
+            "stages": [
+                {
+                    "stage": snapshot.stage,
+                    "generation": snapshot.generation,
+                    "alpha_component_a": snapshot.alpha_component_a,
+                    "component_2_fraction": snapshot.component_2_fraction,
+                    "component_2_percent": 100.0 * snapshot.component_2_fraction,
+                    "Delta_kg_m3": snapshot.evaluation.delta_kg_m3,
+                    "omega_over_q": snapshot.evaluation.charge_ratio,
+                    "W_pm_plus20_m3": snapshot.evaluation.point.metrics.get(
+                        "W_pm_plus20_m3"
+                    ),
+                    "feasible": snapshot.evaluation.point.feasible,
+                }
+                for snapshot in self.snapshots
+            ],
+        }
+
+    def _component_2_fraction(self, alpha_component_a: float) -> float:
+        """Вернуть долю компонента 2 в исходном порядке пары."""
+        return (
+            alpha_component_a
+            if self.component_2 == self.powder_a
+            else 1.0 - alpha_component_a
+        )
+
+
+def _best_two_component_evaluation(
+    result: InverseOptimizationResult,
+) -> InverseEvaluation | None:
+    """Найти лучшее допустимое решение с обеими положительными долями."""
+    candidates = [
+        evaluation
+        for evaluation in result.evaluations
+        if evaluation.point.feasible
+        and evaluation.alpha > result.config.alpha_min + 1e-12
+        and evaluation.alpha < result.config.alpha_max - 1e-12
+    ]
+    return min(candidates, key=lambda item: item.score, default=None)
+
+
+def _best_two_component_calculated_evaluation(
+    result: InverseOptimizationResult,
+) -> InverseEvaluation | None:
+    """Найти лучшую внутреннюю точку даже при нарушении ограничений.
+
+    Такая точка нужна только для иллюстративной карты смеси. Она не заменяет
+    допустимое решение и в отчёте явно помечается как недопустимая.
+    """
+    candidates = [
+        evaluation
+        for evaluation in result.evaluations
+        if evaluation.alpha > result.config.alpha_min + 1e-12
+        and evaluation.alpha < result.config.alpha_max - 1e-12
+        and evaluation.point.metrics.get("W_pm_plus20_m3") is not None
+    ]
+    return min(
+        candidates,
+        key=lambda item: float(item.point.metrics["W_pm_plus20_m3"]),  # type: ignore[arg-type]
+        default=None,
+    )
+
+
+def _best_two_component_example(
+    result: InverseOptimizationResult,
+) -> InverseEvaluation | None:
+    """Выбрать допустимую смесь или расчётный внутренний пример."""
+    return _best_two_component_evaluation(result) or _best_two_component_calculated_evaluation(result)
+
+
+def _two_component_example_sort_key(
+    evaluation: InverseEvaluation | None,
+) -> tuple[int, float]:
+    """Сортировать допустимые смеси раньше недопустимых."""
+    if evaluation is None:
+        return (2, math.inf)
+    criterion = evaluation.point.metrics.get("W_pm_plus20_m3")
+    return (0 if evaluation.point.feasible else 1, float(criterion) if criterion is not None else math.inf)
+
+
+def _orient_components(
+    result: InverseOptimizationResult,
+    target: InverseEvaluation,
+) -> tuple[str, str]:
+    """Назначить компонентом 2 тот, чья доля уменьшается к целевому составу."""
+    if target.alpha <= 0.5:
+        return result.powder_b, result.powder_a
+    return result.powder_a, result.powder_b
+
+
+def _select_progression_evaluations(
+    result: InverseOptimizationResult,
+    target: InverseEvaluation,
+) -> list[OptimizationSnapshot]:
+    """Выбрать начальный, средний и финальный снимки.
+
+    Для двухкомпонентного примера учитывается лучшая допустимая внутренняя
+    смесь, накопленная к каждому поколению. Если таких точек недостаточно,
+    доступные снимки повторяются с явной маркировкой этапа.
+    """
+    interior = (
+        target.alpha > result.config.alpha_min + 1e-12
+        and target.alpha < result.config.alpha_max - 1e-12
+    )
+    require_feasible = target.point.feasible
+
+    def is_valid(evaluation: InverseEvaluation) -> bool:
+        return evaluation.point.feasible if require_feasible else (
+            evaluation.point.metrics.get("W_pm_plus20_m3") is not None
+        )
+
+    if not interior:
+        candidates = list(result.progression_snapshots)
+    else:
+        generation_values = sorted(
+            {
+                evaluation.generation
+                for evaluation in result.evaluations
+                if evaluation.source in {"initial_population", "de_trial"}
+                and is_valid(evaluation)
+                and evaluation.alpha > result.config.alpha_min + 1e-12
+                and evaluation.alpha < result.config.alpha_max - 1e-12
+            }
+        )
+        candidates = []
+        for generation in generation_values:
+            eligible = [
+                evaluation
+                for evaluation in result.evaluations
+                if evaluation.source in {"initial_population", "de_trial"}
+                and evaluation.generation <= generation
+                and is_valid(evaluation)
+                and evaluation.alpha > result.config.alpha_min + 1e-12
+                and evaluation.alpha < result.config.alpha_max - 1e-12
+            ]
+            if eligible:
+                candidates.append(
+                    OptimizationSnapshot(
+                        generation=generation,
+                        phase="interior_best",
+                        evaluation=min(eligible, key=lambda item: item.score),
+                    )
+                )
+        if not candidates:
+            candidates = [
+                OptimizationSnapshot(
+                    generation=target.generation,
+                    phase="interior_best",
+                    evaluation=target,
+                )
+            ]
+        elif candidates[-1].evaluation is not target:
+            candidates.append(
+                OptimizationSnapshot(
+                    generation=target.generation,
+                    phase="interior_final",
+                    evaluation=target,
+                )
+            )
+
+    if not candidates:
+        candidates = [
+            OptimizationSnapshot(generation=0, phase="best_available", evaluation=target)
+        ]
+    indices = (0, len(candidates) // 2, len(candidates) - 1)
+    labels = ("initial", "intermediate", "final")
+    return [
+        OptimizationSnapshot(
+            generation=candidates[index].generation,
+            phase=labels[position],
+            evaluation=candidates[index].evaluation,
+        )
+        for position, index in enumerate(indices)
+    ]
+
+
+def build_mixture_progression(
+    result: InverseOptimizationResult,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+) -> MixtureProgression:
+    """Рассчитать три карты ``W_pm(Delta, omega/q)`` для лучшей смеси.
+
+    Если глобальный оптимум является чистым компонентом, выбирается лучший
+    допустимый состав с двумя положительными долями. При его отсутствии
+    выбирается расчётная внутренняя точка, которая явно помечается как
+    недопустимая и используется только для иллюстрации.
+    """
+    target = _best_two_component_evaluation(result)
+    if target is not None:
+        target_kind = "best_two_component"
+    else:
+        target = _best_two_component_calculated_evaluation(result)
+        target_kind = "best_two_component_infeasible" if target is not None else "best_available"
+    if target is None:
+        target = result.best_feasible or result.best_evaluation
+    component_1, component_2 = _orient_components(result, target)
+    selected = _select_progression_evaluations(result, target)
+    shared_cache = cache if cache is not None else result.evaluation_cache
+    shared_cache_lock = cache_lock or threading.Lock()
+    owns_executor = executor is None and result.config.workers > 1
+    worker_executor = (
+        ProcessPoolExecutor(max_workers=result.config.workers)
+        if owns_executor
+        else executor
+    )
+    snapshots: list[CriterionMapSnapshot] = []
+    try:
+        for snapshot in selected:
+            alpha = snapshot.evaluation.alpha
+            vectors = [
+                (float(delta_index), float(ratio_index), alpha)
+                for delta_index in range(len(result.config.delta_values))
+                for ratio_index in range(len(result.config.charge_ratio_values))
+            ]
+            evaluations = _evaluate_vectors(
+                vectors,
+                result.powder_a,
+                result.powder_b,
+                result.config,
+                shared_cache,
+                worker_executor,
+                generation=snapshot.generation,
+                source=f"criterion_map_{snapshot.phase}",
+                cache_lock=shared_cache_lock,
+            )
+            component_2_fraction = (
+                alpha if component_2 == result.powder_a else 1.0 - alpha
+            )
+            rows: list[dict[str, Any]] = []
+            for evaluation in evaluations:
+                row = evaluation.to_row(result.powder_a, result.powder_b, False)
+                row.update(
+                    {
+                        "map_stage": snapshot.phase,
+                        "map_generation": snapshot.generation,
+                        "alpha_component_a": alpha,
+                        "component_1": component_1,
+                        "component_2": component_2,
+                        "component_2_fraction": component_2_fraction,
+                        "component_2_percent": 100.0 * component_2_fraction,
+                        "criterion_W_pm_plus20_m3": evaluation.point.metrics.get(
+                            "W_pm_plus20_m3"
+                        ),
+                    }
+                )
+                rows.append(row)
+            snapshots.append(
+                CriterionMapSnapshot(
+                    stage=snapshot.phase,
+                    generation=snapshot.generation,
+                    alpha_component_a=alpha,
+                    component_2_fraction=component_2_fraction,
+                    evaluation=snapshot.evaluation,
+                    rows=rows,
+                )
+            )
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+
+    return MixtureProgression(
+        powder_a=result.powder_a,
+        powder_b=result.powder_b,
+        component_1=component_1,
+        component_2=component_2,
+        target_kind=target_kind,
+        target_evaluation=target,
+        snapshots=snapshots,
+    )
 
 
 def _representative_indices(length: int, count: int) -> tuple[int, ...]:
@@ -935,9 +1359,10 @@ def _result_score(result: InverseOptimizationResult) -> float:
 def _optimization_row(
     result: InverseOptimizationResult,
     stage: str,
+    evaluation: InverseEvaluation | None = None,
 ) -> dict[str, Any]:
     """Преобразовать результат одной пары в компактную batch-строку."""
-    best = result.best_feasible or result.best_evaluation
+    best = evaluation or result.best_feasible or result.best_evaluation
     row = best.to_row(result.powder_a, result.powder_b, True)
     row.update(
         {
@@ -1188,6 +1613,166 @@ def _save_optimizer_graphs(graphs_dir: Path, result: InverseOptimizationResult) 
         plt.close(figure)
 
 
+def _progression_color_limits(progression: MixtureProgression) -> tuple[float, float] | None:
+    """Получить общие пределы цветовой шкалы по трём картам."""
+    include_infeasible = progression.target_kind == "best_two_component_infeasible"
+    values = [
+        row["criterion_W_pm_plus20_m3"]
+        for snapshot in progression.snapshots
+        for row in snapshot.rows
+        if row.get("criterion_W_pm_plus20_m3") is not None
+        and (include_infeasible or row.get("feasible"))
+    ]
+    if not values:
+        return None
+    vmin, vmax = min(values), max(values)
+    if math.isclose(vmin, vmax):
+        margin = max(abs(vmin) * 1e-6, 1e-9)
+        return vmin - margin, vmax + margin
+    return vmin, vmax
+
+
+def _draw_criterion_map(
+    axis: Any,
+    snapshot: CriterionMapSnapshot,
+    progression: MixtureProgression,
+    vmin: float,
+    vmax: float,
+) -> Any:
+    """Нарисовать одну карту критерия с общей шкалой цветов."""
+    include_infeasible = progression.target_kind == "best_two_component_infeasible"
+    criterion_rows = [
+        row
+        for row in snapshot.rows
+        if row.get("criterion_W_pm_plus20_m3") is not None
+        and (include_infeasible or row.get("feasible"))
+    ]
+    if criterion_rows:
+        artist = axis.scatter(
+            [row["Delta_kg_m3"] for row in criterion_rows],
+            [row["omega_over_q"] for row in criterion_rows],
+            c=[row["criterion_W_pm_plus20_m3"] for row in criterion_rows],
+            cmap="viridis_r",
+            vmin=vmin,
+            vmax=vmax,
+            marker="s",
+            s=180,
+            edgecolors=["none" if row.get("feasible") else "#777777" for row in criterion_rows],
+            linewidths=[0.0 if row.get("feasible") else 1.0 for row in criterion_rows],
+        )
+    else:
+        artist = None
+        axis.text(
+            0.5,
+            0.5,
+            "Нет допустимых точек" if not include_infeasible else "Нет рассчитанных точек",
+            ha="center",
+            va="center",
+            transform=axis.transAxes,
+        )
+
+    evaluation = snapshot.evaluation
+    axis.scatter(
+        [evaluation.delta_kg_m3],
+        [evaluation.charge_ratio],
+        marker="*",
+        s=260,
+        color="#d62728",
+        edgecolors="black",
+        linewidths=0.8,
+        zorder=5,
+    )
+    axis.set_title(
+        f"{snapshot.stage}: поколение {snapshot.generation}\n"
+        f"{progression.component_2} = {100.0 * snapshot.component_2_fraction:.2f}%"
+    )
+    axis.set_xlabel(r"$\Delta$, кг/м³")
+    axis.set_ylabel(r"$\omega/q$")
+    axis.set_xticks(sorted({row["Delta_kg_m3"] for row in snapshot.rows}))
+    axis.set_yticks(sorted({row["omega_over_q"] for row in snapshot.rows}))
+    axis.grid(True, linestyle=":", alpha=0.5)
+    return artist
+
+
+def _save_mixture_progression_graphs(
+    graphs_dir: Path,
+    progression: MixtureProgression,
+) -> None:
+    """Сохранить три карты прогрессии и объединённый рисунок."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    limits = _progression_color_limits(progression)
+    if limits is None:
+        limits = (0.0, 1.0)
+    vmin, vmax = limits
+    stage_collections: list[Any] = []
+
+    for snapshot in progression.snapshots:
+        figure, axis = plt.subplots(figsize=(9, 6))
+        artist = _draw_criterion_map(axis, snapshot, progression, vmin, vmax)
+        if artist is not None:
+            figure.colorbar(artist, ax=axis, label=r"$W_{pm}$, м³")
+        figure.tight_layout()
+        figure.savefig(graphs_dir / f"mixture_progression_{snapshot.stage}.png", dpi=180)
+        plt.close(figure)
+        if artist is not None:
+            stage_collections.append(artist)
+
+    figure, axes = plt.subplots(
+        1,
+        len(progression.snapshots),
+        figsize=(19, 6),
+        squeeze=False,
+        constrained_layout=True,
+    )
+    axes_row = axes[0]
+    for axis, snapshot in zip(axes_row, progression.snapshots):
+        artist = _draw_criterion_map(axis, snapshot, progression, vmin, vmax)
+        if artist is not None:
+            stage_collections.append(artist)
+    if stage_collections:
+        figure.colorbar(stage_collections[-1], ax=list(axes_row), label=r"$W_{pm}$, м³")
+    figure.suptitle(
+        f"Динамика оптимизации смеси: {progression.component_1} + {progression.component_2}",
+        y=1.02,
+    )
+    figure.savefig(graphs_dir / "mixture_progression.png", dpi=180, bbox_inches="tight")
+    plt.close(figure)
+
+    # Отдельное имя для итоговой карты, используемой в отчёте.
+    final_snapshot = progression.snapshots[-1]
+    figure, axis = plt.subplots(figsize=(9, 6))
+    artist = _draw_criterion_map(axis, final_snapshot, progression, vmin, vmax)
+    if artist is not None:
+        figure.colorbar(artist, ax=axis, label=r"$W_{pm}$, м³")
+    title = (
+        "Лучшая двухкомпонентная смесь"
+        if progression.target_kind == "best_two_component"
+        else "Расчётная двухкомпонентная точка"
+    )
+    axis.set_title(
+        f"{title}: {progression.component_1} + {progression.component_2}"
+    )
+    figure.tight_layout()
+    figure.savefig(graphs_dir / "best_two_component_criterion_map.png", dpi=180)
+    plt.close(figure)
+
+
+def _save_mixture_progression(
+    progression: MixtureProgression,
+    graphs_dir: Path,
+    tables_dir: Path,
+    other_dir: Path,
+) -> None:
+    """Сохранить карты, таблицу динамики и сводку лучшей смеси."""
+    _write_csv(tables_dir / "mixture_progression.csv", progression.table_rows())
+    _write_json(other_dir / "best_two_component_solution.json", progression.summary())
+    _save_mixture_progression_graphs(graphs_dir, progression)
+
+
 def save_inverse_optimization(
     result: InverseOptimizationResult,
     output_root: Path = DEFAULT_INVERSE_RESULTS_ROOT,
@@ -1271,6 +1856,18 @@ def save_inverse_optimization(
         )
 
     _save_optimizer_graphs(graphs_dir, result)
+    two_component = _best_two_component_example(result)
+    if two_component is not None:
+        progression = build_mixture_progression(result)
+        _save_mixture_progression(progression, graphs_dir, tables_dir, other_dir)
+    else:
+        _write_json(
+            other_dir / "best_two_component_solution.json",
+            {
+                "target_kind": "not_found",
+                "reason": "Расчётная двухкомпонентная точка с двумя положительными долями не найдена",
+            },
+        )
     return output_root
 
 
@@ -1280,7 +1877,9 @@ def save_pairwise_optimization(
 ) -> Path:
     """Сохранить пакетные screening-, fast- и final-таблицы."""
     tables_dir = output_root / "Tables"
+    graphs_dir = output_root / "Graphs"
     other_dir = output_root / "Other"
+    graphs_dir.mkdir(parents=True, exist_ok=True)
     tables_dir.mkdir(parents=True, exist_ok=True)
     other_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1297,6 +1896,18 @@ def save_pairwise_optimization(
         [_optimization_row(item, "final") for item in result.final_results],
     )
     _write_json(other_dir / "pairwise_summary.json", result.summary())
+    two_component_result = result.best_two_component_result
+    if two_component_result is not None:
+        progression = build_mixture_progression(two_component_result)
+        _save_mixture_progression(progression, graphs_dir, tables_dir, other_dir)
+    else:
+        _write_json(
+            other_dir / "best_two_component_solution.json",
+            {
+                "target_kind": "not_found",
+                "reason": "В финальных результатах нет расчётной двухкомпонентной точки",
+            },
+        )
     _write_json(
         other_dir / "pairwise_run_metadata.json",
         {

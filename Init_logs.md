@@ -1,0 +1,147 @@
+# Логи и команды запуска обратной оптимизации
+
+Файл `inverse_optimizer.py` запускается через CLI-точку `main.py` с ключом
+`--mode inverse`. Команды ниже предназначены для PowerShell из корня проекта.
+
+## 1. Полный запуск одной пары
+
+```powershell
+.\.venv\Scripts\python.exe main.py `
+  --mode inverse `
+  --powder-a "17/7" `
+  --powder-b "22/1 тр" `
+  --workers 16 `
+  --seed 17 `
+  --verify-best
+```
+
+Для одновременного сохранения вывода терминала в текстовый лог:
+
+```powershell
+.\.venv\Scripts\python.exe main.py `
+  --mode inverse `
+  --powder-a "17/7" `
+  --powder-b "22/1 тр" `
+  --workers 16 `
+  --seed 17 `
+  --verify-best 2>&1 | Tee-Object -FilePath 'Results\Inverse problem\terminal_single.log'
+```
+
+Ожидаемые основные строки вывода:
+
+```text
+Сценарий: обратная задача DE/rand/1/bin
+DE: population=16, generations=40, workers=16
+Останов: stall или generations_max
+Оценок: <число>; время: <секунды> с
+Лучший кандидат: Delta=<...>, omega/q=<...>, alpha=<...>, feasible=<...>
+Лучшая допустимая или расчётная двухкомпонентная точка: alpha=<...>, W_pm=<...> м^3
+```
+
+Контрольный запуск пары `17/7` и `22/1 тр` с параметрами по умолчанию дал:
+
+```text
+Сценарий: обратная задача DE/rand/1/bin
+DE: population=16, generations=40, workers=16
+Останов: stall
+Оценок: 293; время: около 17 с
+Лучший кандидат: Delta=550, omega/q=0.2, alpha=0, feasible=True
+W_pm: 0.086252404 м^3
+```
+
+В этом запуске глобальный оптимум оказался однокомпонентным. Если допустимой
+внутренней смеси нет, программа всё равно сохраняет лучшую расчётную
+двухкомпонентную точку с пометкой `best_two_component_infeasible`; она служит
+только для иллюстративной карты и не заменяет допустимое решение.
+
+## 2. Быстрый проверочный запуск одной пары
+
+```powershell
+.\.venv\Scripts\python.exe main.py `
+  --mode inverse `
+  --powder-a "17/7" `
+  --powder-b "22/1 тр" `
+  --workers 16 `
+  --population 4 `
+  --generations 1 `
+  --no-save
+```
+
+Этот режим предназначен только для проверки запуска и не заменяет финальный
+расчёт.
+
+## 3. Пакетный запуск всех пар
+
+```powershell
+.\.venv\Scripts\python.exe main.py `
+  --mode inverse `
+  --all-pairs `
+  --workers 16 `
+  --screen-top-n 25 `
+  --fast-pair-limit 50 `
+  --final-pair-limit 10 `
+  --verify-best
+```
+
+В этом режиме выполняются:
+
+1. screening чистых порохов;
+2. fast DE для не более чем 50 пар;
+3. точный DE для не более чем 10 лучших пар;
+4. построение карт динамики лучшей двухкомпонентной смеси.
+
+## 4. Запуск по файлу пар
+
+Пример `pairs.txt`:
+
+```text
+17/7,22/1 тр
+22/1 тр,4/7 ПТ-3 фл
+```
+
+Запуск:
+
+```powershell
+.\.venv\Scripts\python.exe main.py `
+  --mode inverse `
+  --pair-file pairs.txt `
+  --workers 16 `
+  --screen-top-n 25 `
+  --fast-pair-limit 50 `
+  --final-pair-limit 10
+```
+
+## 5. Сохраняемые результаты
+
+Для одиночного запуска:
+
+```text
+Results/Inverse problem/Graphs/convergence.png
+Results/Inverse problem/Graphs/feasible_solutions.png
+Results/Inverse problem/Graphs/mixture_progression.png
+Results/Inverse problem/Graphs/mixture_progression_initial.png
+Results/Inverse problem/Graphs/mixture_progression_intermediate.png
+Results/Inverse problem/Graphs/mixture_progression_final.png
+Results/Inverse problem/Graphs/best_two_component_criterion_map.png
+Results/Inverse problem/Tables/mixture_progression.csv
+Results/Inverse problem/Other/best_two_component_solution.json
+Results/Inverse problem/Other/inverse_run.log
+```
+
+Для пакетного запуска дополнительно сохраняются:
+
+```text
+Results/Inverse problem/Tables/powder_screening.csv
+Results/Inverse problem/Tables/fast_pair_results.csv
+Results/Inverse problem/Tables/final_pair_results.csv
+Results/Inverse problem/Other/pairwise_summary.json
+Results/Inverse problem/Other/pairwise_run.log
+```
+
+Если глобальный оптимум является чистым порохом, в
+`best_two_component_solution.json` сохраняется лучший допустимый состав с
+двумя положительными долями. Если допустимой внутренней точки нет, сохраняется
+лучшая расчётная внутренняя точка с пометкой
+`best_two_component_infeasible`; она используется только для иллюстративной
+карты двухкомпонентной смеси. Если даже расчётная точка отсутствует, файл
+содержит статус `not_found` и пояснение.
