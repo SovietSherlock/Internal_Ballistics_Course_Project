@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("direct", "sensitivity"),
+        choices=("direct", "sensitivity", "inverse"),
         default="direct",
         help="сценарий запуска (по умолчанию: direct)",
     )
@@ -29,6 +29,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--probe-powder",
         default="22/1 тр",
         help="исследуемая марка пороха для sensitivity",
+    )
+    parser.add_argument(
+        "--powder-a",
+        default=None,
+        help="первый компонент для inverse (по умолчанию: --base-powder)",
+    )
+    parser.add_argument(
+        "--powder-b",
+        default=None,
+        help="второй компонент для inverse (по умолчанию: --probe-powder)",
     )
     parser.add_argument(
         "--delta",
@@ -53,6 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="повторить лучшее допустимое решение с повышенной точностью",
     )
+    parser.add_argument("--workers", type=int, default=16, help="число рабочих процессов inverse")
+    parser.add_argument("--seed", type=int, default=17, help="seed воспроизводимого inverse-запуска")
+    parser.add_argument("--population", type=int, default=16, help="размер популяции DE")
+    parser.add_argument("--generations", type=int, default=40, help="максимальное число поколений DE")
+    parser.add_argument("--de-f", type=float, default=0.6, help="масштаб разности F алгоритма DE")
+    parser.add_argument("--de-cr", type=float, default=0.8, help="вероятность скрещивания CR алгоритма DE")
     parser.add_argument(
         "--no-save",
         action="store_true",
@@ -64,6 +80,67 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Запустить выбранную воспроизводимую постановку."""
     args = build_parser().parse_args(argv)
+    if args.mode == "inverse":
+        from inverse_optimizer import (
+            InverseSearchConfig,
+            run_inverse_optimization,
+            save_inverse_optimization,
+            save_inverse_verification,
+            verify_inverse_best,
+        )
+
+        powder_a = args.powder_a or args.base_powder
+        powder_b = args.powder_b or args.probe_powder
+        config = InverseSearchConfig(
+            workers=args.workers,
+            seed=args.seed,
+            population_size=args.population,
+            generations=args.generations,
+            differential_weight=args.de_f,
+            crossover_probability=args.de_cr,
+        )
+        print("Сценарий: обратная задача DE/rand/1/bin")
+        print(f"Компоненты: {powder_a} + {powder_b}")
+        print(
+            "Диапазон Delta: "
+            f"{config.delta_min_kg_m3:g}..{config.delta_max_kg_m3:g} "
+            f"кг/м^3, шаг {config.delta_step_kg_m3:g}"
+        )
+        print(
+            "Диапазон omega/q: "
+            f"{config.charge_ratio_min:g}..{config.charge_ratio_max:g}, "
+            f"шаг {config.charge_ratio_step:g}"
+        )
+        print(
+            "Диапазон alpha: "
+            f"{config.alpha_min:g}..{config.alpha_max:g}, "
+            f"финальный шаг {config.alpha_step:g}"
+        )
+        print(f"T0: {config.temperatures_k[0]:g} K / {config.temperatures_k[1]:g} K")
+        print(f"DE: population={config.population_size}, generations={config.generations}, workers={config.workers}")
+        result = run_inverse_optimization(powder_a, powder_b, config)
+        best = result.best_feasible or result.best_evaluation
+        print(f"Останов: {result.stop_reason}")
+        print(f"Оценок: {len(result.evaluations)}; время: {result.execution_time_s:.3f} с")
+        print(
+            "Лучший кандидат: "
+            f"Delta={best.delta_kg_m3:g}, omega/q={best.charge_ratio:g}, "
+            f"alpha={best.alpha:g}, feasible={best.point.feasible}"
+        )
+        if best.point.metrics.get("W_pm_plus20_m3") is not None:
+            print(f"W_pm: {best.point.metrics['W_pm_plus20_m3']:.8g} м^3")
+        verification = verify_inverse_best(result) if args.verify_best else None
+        if args.verify_best:
+            print("Проверка повышенной точности: выполнена")
+        if not args.no_save:
+            from inverse_problem import DEFAULT_INVERSE_RESULTS_ROOT
+
+            output_root = args.output_root or DEFAULT_INVERSE_RESULTS_ROOT
+            print(f"Результаты сохранены: {save_inverse_optimization(result, output_root)}")
+            if verification is not None:
+                print(f"Проверка сохранена: {save_inverse_verification(verification, output_root)}")
+        return 0
+
     if args.mode == "sensitivity":
         from inverse_problem import (
             DEFAULT_INVERSE_RESULTS_ROOT,
