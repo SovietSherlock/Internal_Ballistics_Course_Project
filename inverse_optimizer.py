@@ -1702,6 +1702,42 @@ class AllCompositionOptimizationResult:
             ),
         )
 
+    def final_summary_rows(self) -> list[dict[str, Any]]:
+        """Сформировать строки финальной сводки по трём категориям."""
+        rows: list[dict[str, Any]] = []
+        for component_count, category in (
+            (1, "single_component"),
+            (2, "two_component"),
+            (3, "three_component"),
+        ):
+            candidate = self.best_category_candidate(component_count)
+            if candidate is None:
+                continue
+            result, evaluation = candidate
+            names = _result_component_names(result)
+            fractions = tuple(evaluation.fractions or evaluation.point.fractions)
+            row = evaluation.to_row(
+                names[0],
+                names[1],
+                True,
+                component_names=names,
+            )
+            row.update(
+                {
+                    "summary_category": category,
+                    "component_count": component_count,
+                    "components": " + ".join(
+                        name
+                        for name, fraction in zip(names, fractions)
+                        if fraction > 1e-12
+                    ),
+                    "selected_feasible": evaluation.point.feasible,
+                    "selected_result_type": type(result).__name__,
+                }
+            )
+            rows.append(row)
+        return rows
+
     def summary(self) -> dict[str, Any]:
         """Сформировать сводку полного пакетного запуска."""
         category_rows: dict[str, Any] = {}
@@ -1735,6 +1771,7 @@ class AllCompositionOptimizationResult:
             "candidate_triplets": [list(triplet) for triplet in self.candidate_triplets],
             "cache_size": self.cache_size,
             "execution_time_s": self.execution_time_s,
+            "final_summary": self.final_summary_rows(),
             **category_rows,
         }
 
@@ -2885,6 +2922,56 @@ def _write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
         writer.writerows(rows)
 
 
+def format_final_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    """Отформатировать финальную сводку для вывода в консоль."""
+    if not rows:
+        return "Финальная сводная таблица: нет найденных решений."
+
+    category_labels = {
+        "single_component": "Одна компонента",
+        "two_component": "Две компоненты",
+        "three_component": "Три компоненты",
+    }
+    table_rows: list[list[str]] = []
+    for row in rows:
+        names = [
+            row.get("powder_a"),
+            row.get("powder_b"),
+            row.get("powder_c"),
+        ]
+        percentages = row.get("mass_percentages") or []
+        composition = ", ".join(
+            f"{name}={float(percent):.2f}%"
+            for name, percent in zip(names, percentages)
+            if name and float(percent) > 1e-12
+        )
+        w_pm = row.get("W_pm_plus20_m3")
+        table_rows.append(
+            [
+                category_labels.get(str(row.get("summary_category")), str(row.get("summary_category"))),
+                composition,
+                f"{float(row['Delta_kg_m3']):g}",
+                f"{float(row['omega_over_q']):g}",
+                "нет" if w_pm is None else f"{float(w_pm):.6g}",
+                "да" if row.get("selected_feasible") else "нет",
+            ]
+        )
+
+    headers = ["Категория", "Состав, массовые %", "Delta", "omega/q", "W_pm, м³", "Допустимо"]
+    widths = [
+        max(len(headers[index]), *(len(row[index]) for row in table_rows))
+        for index in range(len(headers))
+    ]
+    separator = "+-" + "-+-".join("-" * width for width in widths) + "-+"
+    lines = ["Финальная сводная таблица:", separator]
+    lines.append("| " + " | ".join(header.ljust(width) for header, width in zip(headers, widths)) + " |")
+    lines.append(separator)
+    for row in table_rows:
+        lines.append("| " + " | ".join(value.ljust(width) for value, width in zip(row, widths)) + " |")
+    lines.append(separator)
+    return "\n".join(lines)
+
+
 def _write_json(path: Path, value: Any) -> None:
     path.write_text(
         json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False, default=str),
@@ -3682,6 +3769,7 @@ def save_all_compositions_optimization(
         tables_dir / "final_triplet_results.csv",
         [_optimization_row(item, "final") for item in result.final_triplet_results],
     )
+    _write_csv(tables_dir / "final_summary.csv", result.final_summary_rows())
     _write_json(other_dir / "all_compositions_summary.json", result.summary())
     _write_json(
         other_dir / "all_compositions_metadata.json",

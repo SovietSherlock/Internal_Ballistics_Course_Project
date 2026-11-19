@@ -164,6 +164,7 @@ screening 102 порохов
 → Final DE: 10 пар
 → Final DE: 10 троек
 → три итоговые карты
+→ финальная сводная таблица в консоли и `Tables/final_summary.csv`
 ```
 
 Для проверки можно временно уменьшить лимиты, например:
@@ -231,6 +232,7 @@ Results/Inverse problem/Other/pairwise_run.log
 Results/Inverse problem/Tables/single_component_results.csv
 Results/Inverse problem/Tables/fast_triplet_results.csv
 Results/Inverse problem/Tables/final_triplet_results.csv
+Results/Inverse problem/Tables/final_summary.csv
 Results/Inverse problem/Tables/best_composition_maps.csv
 Results/Inverse problem/Other/all_compositions_summary.json
 Results/Inverse problem/Other/all_compositions_metadata.json

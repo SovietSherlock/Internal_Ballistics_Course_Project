@@ -234,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
             save_triplet_optimization,
             save_pairwise_optimization,
             save_inverse_verification,
+            format_final_summary_table,
             verify_inverse_best,
         )
 
@@ -302,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     + f", W_pm={evaluation.point.metrics.get('W_pm_plus20_m3')}"
                 )
+            print(format_final_summary_table(batch.final_summary_rows()))
             verification = None
             if args.verify_best and batch.best_overall_candidate is not None:
                 verification = verify_inverse_best(batch.best_overall_candidate[0])

@@ -14,6 +14,7 @@ from inverse_optimizer import (
     _normalize_triplet_fractions,
     _score_point,
     build_mixture_progression,
+    format_final_summary_table,
     run_inverse_optimization,
     run_all_compositions_optimization,
     run_pairwise_optimization,
@@ -314,6 +315,14 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertIsNotNone(result.best_two_candidate)
         self.assertIsNotNone(result.best_three_candidate)
         self.assertTrue({"single_de", "fast_pairs", "fast_triplets", "final_pairs", "final_triplets"}.issubset(progress_events))
+        summary_rows = result.final_summary_rows()
+        self.assertEqual(
+            {row["summary_category"] for row in summary_rows},
+            {"single_component", "two_component", "three_component"},
+        )
+        summary_table = format_final_summary_table(summary_rows)
+        self.assertIn("Финальная сводная таблица", summary_table)
+        self.assertIn("W_pm, м³", summary_table)
 
 
 if __name__ == "__main__":
