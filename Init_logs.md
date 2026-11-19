@@ -47,12 +47,12 @@
 Основные файлы трёхкомпонентного запуска:
 
 ```text
-Results/Inverse problem/Graphs/best_single_component_map.png
-Results/Inverse problem/Graphs/best_two_component_map.png
-Results/Inverse problem/Graphs/best_three_component_map.png
-Results/Inverse problem/Tables/best_composition_maps.csv
-Results/Inverse problem/Other/best_composition_solutions.json
-Results/Inverse problem/Other/triplet_summary.json
+Results/Inverse problem/W_pm/Graphs/best_single_component_map.png
+Results/Inverse problem/W_pm/Graphs/best_two_component_map.png
+Results/Inverse problem/W_pm/Graphs/best_three_component_map.png
+Results/Inverse problem/W_pm/Tables/best_composition_maps.csv
+Results/Inverse problem/W_pm/Other/best_composition_solutions.json
+Results/Inverse problem/W_pm/Other/triplet_summary.json
 ```
 
 В заголовке каждой карты указываются марки компонентов и их массовые доли в
@@ -206,43 +206,43 @@ v_mz(+20/+50), l_m(+20/+50), p_m_max(+20/+50), eta_e(+20), W_pm
 Для одиночного запуска:
 
 ```text
-Results/Inverse problem/Graphs/convergence.png
-Results/Inverse problem/Graphs/feasible_solutions.png
-Results/Inverse problem/Graphs/mixture_progression.png
-Results/Inverse problem/Graphs/mixture_progression_initial.png
-Results/Inverse problem/Graphs/mixture_progression_intermediate.png
-Results/Inverse problem/Graphs/mixture_progression_final.png
-Results/Inverse problem/Graphs/best_two_component_criterion_map.png
-Results/Inverse problem/Graphs/best_single_component_map.png
-Results/Inverse problem/Graphs/best_two_component_map.png
-Results/Inverse problem/Tables/best_composition_maps.csv
-Results/Inverse problem/Other/best_composition_solutions.json
-Results/Inverse problem/Tables/mixture_progression.csv
-Results/Inverse problem/Other/best_two_component_solution.json
-Results/Inverse problem/Other/inverse_run.log
+Results/Inverse problem/W_pm/Graphs/convergence.png
+Results/Inverse problem/W_pm/Graphs/feasible_solutions.png
+Results/Inverse problem/W_pm/Graphs/mixture_progression.png
+Results/Inverse problem/W_pm/Graphs/mixture_progression_initial.png
+Results/Inverse problem/W_pm/Graphs/mixture_progression_intermediate.png
+Results/Inverse problem/W_pm/Graphs/mixture_progression_final.png
+Results/Inverse problem/W_pm/Graphs/best_two_component_criterion_map.png
+Results/Inverse problem/W_pm/Graphs/best_single_component_map.png
+Results/Inverse problem/W_pm/Graphs/best_two_component_map.png
+Results/Inverse problem/W_pm/Tables/best_composition_maps.csv
+Results/Inverse problem/W_pm/Other/best_composition_solutions.json
+Results/Inverse problem/W_pm/Tables/mixture_progression.csv
+Results/Inverse problem/W_pm/Other/best_two_component_solution.json
+Results/Inverse problem/W_pm/Other/inverse_run.log
 ```
 
 Для пакетного запуска дополнительно сохраняются:
 
 ```text
-Results/Inverse problem/Tables/powder_screening.csv
-Results/Inverse problem/Tables/fast_pair_results.csv
-Results/Inverse problem/Tables/final_pair_results.csv
-Results/Inverse problem/Other/pairwise_summary.json
-Results/Inverse problem/Other/pairwise_run.log
+Results/Inverse problem/W_pm/Tables/powder_screening.csv
+Results/Inverse problem/W_pm/Tables/fast_pair_results.csv
+Results/Inverse problem/W_pm/Tables/final_pair_results.csv
+Results/Inverse problem/W_pm/Other/pairwise_summary.json
+Results/Inverse problem/W_pm/Other/pairwise_run.log
 ```
 
 Для `--all-compositions` дополнительно сохраняются:
 
 ```text
-Results/Inverse problem/Tables/single_component_results.csv
-Results/Inverse problem/Tables/fast_triplet_results.csv
-Results/Inverse problem/Tables/final_triplet_results.csv
-Results/Inverse problem/Tables/final_summary.csv
-Results/Inverse problem/Tables/best_composition_maps.csv
-Results/Inverse problem/Other/all_compositions_summary.json
-Results/Inverse problem/Other/all_compositions_metadata.json
-Results/Inverse problem/Other/all_compositions_run.log
+Results/Inverse problem/W_pm/Tables/single_component_results.csv
+Results/Inverse problem/W_pm/Tables/fast_triplet_results.csv
+Results/Inverse problem/W_pm/Tables/final_triplet_results.csv
+Results/Inverse problem/W_pm/Tables/final_summary.csv
+Results/Inverse problem/W_pm/Tables/best_composition_maps.csv
+Results/Inverse problem/W_pm/Other/all_compositions_summary.json
+Results/Inverse problem/W_pm/Other/all_compositions_metadata.json
+Results/Inverse problem/W_pm/Other/all_compositions_run.log
 ```
 
 Если глобальный оптимум является чистым порохом, в
@@ -252,3 +252,7 @@ Results/Inverse problem/Other/all_compositions_run.log
 `best_two_component_infeasible`; она используется только для иллюстративной
 карты двухкомпонентной смеси. Если даже расчётная точка отсутствует, файл
 содержит статус `not_found` и пояснение.
+
+Оптимизация по критерию температурной независимости запускается отдельно.
+Команды и ожидаемые этапы описаны в `Init_logs_Z_B5.md`; её результаты
+сохраняются в `Results/Inverse problem/Z_B5/`.

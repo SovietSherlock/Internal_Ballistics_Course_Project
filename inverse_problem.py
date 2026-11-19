@@ -29,7 +29,8 @@ from direct_problem import (
 )
 
 
-DEFAULT_INVERSE_RESULTS_ROOT = PROJECT_ROOT / "Results" / "Inverse problem"
+DEFAULT_INVERSE_RESULTS_BASE_ROOT = PROJECT_ROOT / "Results" / "Inverse problem"
+DEFAULT_INVERSE_RESULTS_ROOT = DEFAULT_INVERSE_RESULTS_BASE_ROOT / "W_pm"
 DEFAULT_ALPHA_GRID = (
     0.0,
     0.001,
@@ -224,14 +225,20 @@ class MixturePoint:
             "diagnostics": "; ".join(self.diagnostics),
             "p_max_plus20_mpa": self.metrics.get("p_max_plus20_mpa"),
             "p_muzzle_plus50_mpa": self.metrics.get("p_muzzle_plus50_mpa"),
+            "v_mz_minus50_m_s": self.metrics.get("v_mz_minus50_m_s"),
             "v_mz_plus20_m_s": self.metrics.get("v_mz_plus20_m_s"),
             "v_mz_plus50_m_s": self.metrics.get("v_mz_plus50_m_s"),
+            "l_m_minus50_m": self.metrics.get("l_m_minus50_m"),
             "l_m_plus20_m": self.metrics.get("l_m_plus20_m"),
             "l_m_plus50_m": self.metrics.get("l_m_plus50_m"),
+            "p_m_max_minus50_mpa": self.metrics.get("p_m_max_minus50_mpa"),
             "p_m_max_plus20_mpa": self.metrics.get("p_m_max_plus20_mpa"),
             "p_m_max_plus50_mpa": self.metrics.get("p_m_max_plus50_mpa"),
             "eta_e_plus20": self.metrics.get("eta_e_plus20"),
+            "Z_B5": self.metrics.get("Z_B5"),
+            "abs_Z_B5": self.metrics.get("abs_Z_B5"),
             "W_pm_plus20_m3": self.metrics.get("W_pm_plus20_m3"),
+            "target_reached_minus50": self.constraint_flags.get("target_minus50", False),
             "target_reached_plus20": self.constraint_flags.get("target_plus20", False),
             "target_reached_plus50": self.constraint_flags.get("target_plus50", False),
             "pressure_limit_passed": self.constraint_flags.get("pressure", False),

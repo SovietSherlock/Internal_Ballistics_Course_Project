@@ -26,6 +26,15 @@ class ConsoleProgressReporter:
         "maps": "Карты смеси",
         "final_maps": "Итоговые карты состава",
         "saving": "Сохранение результатов",
+        "zb5_screening": "Z_B5 screening порохов",
+        "zb5_single": "Z_B5 уточнение одиночных",
+        "zb5_fast_pairs": "Z_B5 Fast DE по парам",
+        "zb5_fast_triplets": "Z_B5 Fast DE по тройкам",
+        "zb5_final_pairs": "Z_B5 Final DE по парам",
+        "zb5_final_triplets": "Z_B5 Final DE по тройкам",
+        "zb5_de": "Z_B5 DE поколения",
+        "zb5_maps": "Z_B5 итоговые карты",
+        "zb5_saving": "Z_B5 сохранение",
     }
 
     def __init__(self, width: int = 28) -> None:
@@ -72,6 +81,8 @@ class ConsoleProgressReporter:
             suffix.append(f"best={float(details['best_score']):.6g}")
         if details.get("best_w_pm") is not None:
             suffix.append(f"W_pm={float(details['best_w_pm']):.6g}")
+        if details.get("best_z_b5") is not None:
+            suffix.append(f"Z_B5={float(details['best_z_b5']):.6g}")
         if details.get("component_2_percent") is not None:
             suffix.append(f"component_2={float(details['component_2_percent']):.2f}%")
         if details.get("mass_percentages") is not None:
@@ -106,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("direct", "sensitivity", "inverse"),
+        choices=("direct", "sensitivity", "inverse", "inverse-z-b5"),
         default="direct",
         help="сценарий запуска (по умолчанию: direct)",
     )
@@ -221,6 +232,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Запустить выбранную воспроизводимую постановку."""
     args = build_parser().parse_args(argv)
+    if args.mode == "inverse-z-b5":
+        from inverse_optimizer_Z_B5 import run_zb5_cli
+
+        return run_zb5_cli(args)
     if args.mode == "inverse":
         from inverse_optimizer import (
             InverseSearchConfig,

@@ -1,0 +1,1398 @@
+"""Обратная оптимизация по критерию температурной независимости ``Z_B5``.
+
+Модуль намеренно отделён от ``inverse_optimizer.py``. Обычная обратная задача
+минимизирует ``W_pm``, а этот запуск минимизирует модуль безразмерного
+критерия:
+
+``Z_B5 = (l_m_minus50 - l_m_plus50) / l_m_plus20``.
+
+Для каждой точки выполняются три независимых прямых расчёта при −50, +20 и
++50 °C. Результаты сохраняются в ``Results/Inverse problem/Z_B5``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import platform
+import random
+import sys
+import threading
+import time
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field, replace
+from itertools import combinations
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from direct_problem import PROJECT_ROOT
+from inverse_problem import (
+    MixturePoint,
+    MixtureSensitivityExperiment,
+    SensitivityInputError,
+    _run_case,
+    build_mixture_input,
+    evaluate_composition,
+)
+from inverse_optimizer import (
+    ALPHA_FINAL_STEP,
+    DEFAULT_FAST_PAIR_LIMIT,
+    DEFAULT_FINAL_PAIR_LIMIT,
+    DEFAULT_SCREEN_TOP_POWDERS,
+    FAST_ALPHA_STEP,
+    InverseEvaluation,
+    InverseSearchConfig,
+    ProgressCallback,
+    _decode_triplet_vector,
+    _decode_vector,
+    _encode_evaluation,
+    _encode_triplet_evaluation,
+    _initial_population,
+    _initial_triplet_population,
+    _mutate_and_crossover,
+    _mutate_and_crossover_triplet,
+    _notify_progress,
+    _normalize_triplet_fractions,
+    _screening_config,
+    _screening_vectors,
+    _write_csv,
+    _write_json,
+    get_powder_names,
+)
+
+
+ZB5_RESULTS_ROOT = PROJECT_ROOT / "Results" / "Inverse problem" / "Z_B5"
+ZB5_TEMPERATURES_C = (-50.0, 20.0, 50.0)
+ZB5_TEMPERATURES_K = tuple(value + 273.15 for value in ZB5_TEMPERATURES_C)
+ZB5_STAGE_NAMES = ("minus50", "plus20", "plus50")
+
+
+@dataclass(frozen=True)
+class ZB5Job:
+    """Сериализуемое задание трёхтемпературного прямого расчёта."""
+
+    component_names: tuple[str, ...]
+    fractions: tuple[float, ...]
+    delta_kg_m3: float
+    charge_ratio: float
+    n_cells: int
+    cfl: float
+    dt_s: float
+    integration_method: str
+    steps_max: int
+
+
+def _temperature_experiment(
+    base: MixtureSensitivityExperiment,
+    temperature_k: float,
+) -> MixtureSensitivityExperiment:
+    """Создать однократный эксперимент для одной температуры."""
+    return replace(
+        base,
+        normal_temperature_k=temperature_k,
+        hot_temperature_k=temperature_k,
+    )
+
+
+def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
+    """Рассчитать одну точку состава при трёх температурах."""
+    base = MixtureSensitivityExperiment(
+        delta_kg_m3=job.delta_kg_m3,
+        charge_ratio=job.charge_ratio,
+        n_cells=job.n_cells,
+        cfl=job.cfl,
+        dt_s=job.dt_s,
+        integration_method=job.integration_method,
+        steps_max=job.steps_max,
+        normal_temperature_k=ZB5_TEMPERATURES_K[1],
+        hot_temperature_k=ZB5_TEMPERATURES_K[2],
+        label="inverse_Z_B5",
+    )
+    cases = {
+        stage: _run_case(
+            _temperature_experiment(base, temperature_k),
+            job.component_names,
+            job.fractions,
+            temperature_k,
+        )[0]
+        for stage, temperature_k in zip(ZB5_STAGE_NAMES, ZB5_TEMPERATURES_K)
+    }
+
+    summaries = {stage: case["summary"] for stage, case in cases.items()}
+    lengths = {
+        stage: cases[stage].get("final_position_m")
+        for stage in ZB5_STAGE_NAMES
+    }
+    velocities = {
+        stage: cases[stage].get("final_velocity_m_s")
+        for stage in ZB5_STAGE_NAMES
+    }
+    l_minus50 = lengths["minus50"]
+    l_plus20 = lengths["plus20"]
+    l_plus50 = lengths["plus50"]
+    z_b5 = (
+        (l_minus50 - l_plus50) / l_plus20
+        if l_minus50 is not None and l_plus20 not in (None, 0) and l_plus50 is not None
+        else None
+    )
+    burn_position = summaries["plus20"].get("position_at_full_burn_projectile_m")
+    eta_e = burn_position / l_plus20 if burn_position is not None and l_plus20 else None
+    p_m_max = {
+        stage: summaries[stage].get("max_mean_pressure_mpa")
+        for stage in ZB5_STAGE_NAMES
+    }
+    p_muzzle_plus50 = (
+        summaries["plus50"].get("muzzle_mean_pressure_mpa")
+        if cases["plus50"]["target_reached"]
+        else None
+    )
+    target_length_plus20 = (
+        l_plus20 if cases["plus20"]["target_reached"] else None
+    )
+    W_pm = (
+        base.W_0_m3
+        + math.pi * base.n_S * base.d**2 / 4.0 * target_length_plus20
+        if target_length_plus20 is not None
+        else None
+    )
+
+    flags = {
+        "target_minus50": bool(cases["minus50"]["target_reached"]),
+        "target_plus20": bool(cases["plus20"]["target_reached"]),
+        "target_plus50": bool(cases["plus50"]["target_reached"]),
+        "pressure": p_m_max["plus20"] is not None and p_m_max["plus20"] <= base.max_pressure_mpa,
+        "muzzle_pressure_hot": (
+            p_muzzle_plus50 is not None
+            and p_muzzle_plus50 <= base.max_muzzle_pressure_hot_mpa
+        ),
+        "length": l_plus20 is not None and l_plus20 <= base.max_barrel_length_m,
+        "burn_position": eta_e is not None and eta_e <= base.max_burn_position_ratio,
+        "z_b5_defined": z_b5 is not None and math.isfinite(z_b5),
+    }
+    diagnostics: list[str] = []
+    for stage in ZB5_STAGE_NAMES:
+        if not cases[stage]["target_reached"]:
+            diagnostics.append(f"Температура {stage}: целевая скорость не достигнута в стволе")
+        diagnostics.extend(cases[stage].get("diagnostics", []))
+    if z_b5 is None:
+        diagnostics.append("Коэффициент Z_B5 не определён из-за отсутствия длины ствола")
+    feasible = all(flags.values())
+    status = "feasible" if feasible else "infeasible"
+    if any(cases[stage]["status"] != "success" for stage in ZB5_STAGE_NAMES):
+        status = "calculation_error"
+
+    metrics: dict[str, float | None] = {
+        "v_mz_minus50_m_s": velocities["minus50"],
+        "v_mz_plus20_m_s": velocities["plus20"],
+        "v_mz_plus50_m_s": velocities["plus50"],
+        "l_m_minus50_m": l_minus50,
+        "l_m_plus20_m": l_plus20,
+        "l_m_plus50_m": l_plus50,
+        "p_m_max_minus50_mpa": p_m_max["minus50"],
+        "p_m_max_plus20_mpa": p_m_max["plus20"],
+        "p_m_max_plus50_mpa": p_m_max["plus50"],
+        "p_muzzle_plus50_mpa": p_muzzle_plus50,
+        "eta_e_plus20": eta_e,
+        "Z_B5": z_b5,
+        "abs_Z_B5": abs(z_b5) if z_b5 is not None else None,
+        "W_pm_plus20_m3": W_pm,
+        # Совместимые имена с обычными таблицами W_pm.
+        "p_max_plus20_mpa": p_m_max["plus20"],
+    }
+    margins = {
+        "pressure_mpa": (
+            base.max_pressure_mpa - p_m_max["plus20"]
+            if p_m_max["plus20"] is not None
+            else None
+        ),
+        "muzzle_pressure_hot_mpa": (
+            base.max_muzzle_pressure_hot_mpa - p_muzzle_plus50
+            if p_muzzle_plus50 is not None
+            else None
+        ),
+        "length_m": base.max_barrel_length_m - l_plus20 if l_plus20 is not None else None,
+        "burn_position": base.max_burn_position_ratio - eta_e if eta_e is not None else None,
+    }
+    total_charge = base.total_charge_kg
+    return MixturePoint(
+        component_names=tuple(job.component_names),
+        fractions=tuple(job.fractions),
+        masses_kg=tuple(total_charge * value for value in job.fractions),
+        metrics=metrics,
+        margins=margins,
+        constraint_flags=flags,
+        feasible=feasible,
+        status=status,
+        diagnostics=sorted(set(diagnostics)),
+        normal_case=cases["plus20"],
+        hot_case=cases["plus50"],
+    )
+
+
+def _score_zb5_point(point: MixturePoint) -> tuple[float, float]:
+    """Рассчитать штрафную функцию для температурной независимости."""
+    violations: list[float] = []
+    metrics = point.metrics
+    if metrics.get("p_m_max_plus20_mpa") is None:
+        violations.append(1.0)
+    else:
+        violations.append(max(0.0, float(metrics["p_m_max_plus20_mpa"]) / 350.0 - 1.0))
+    if metrics.get("p_muzzle_plus50_mpa") is None:
+        violations.append(1.0)
+    else:
+        violations.append(max(0.0, float(metrics["p_muzzle_plus50_mpa"]) / 100.0 - 1.0))
+    if metrics.get("l_m_plus20_m") is None:
+        violations.append(1.0)
+    if metrics.get("eta_e_plus20") is None:
+        violations.append(1.0)
+    for name in ("target_minus50", "target_plus20", "target_plus50", "z_b5_defined"):
+        if not point.constraint_flags.get(name, False):
+            violations.append(1.0)
+    violation = sum(value * value for value in violations)
+    criterion = metrics.get("abs_Z_B5")
+    criterion_value = float(criterion) if criterion is not None else 0.0
+    if point.feasible:
+        return criterion_value, violation
+    return 1_000.0 + 100.0 * violation + criterion_value, violation
+
+
+def _decode_zb5_vector(
+    vector: Sequence[float],
+    component_count: int,
+    config: InverseSearchConfig,
+) -> tuple[float, float, tuple[float, ...]]:
+    """Декодировать DE-вектор пары или тройки."""
+    if component_count == 2:
+        delta, ratio, alpha = _decode_vector(vector, config)
+        return delta, ratio, (alpha, 1.0 - alpha)
+    delta, ratio, fractions = _decode_triplet_vector(vector, config)
+    return delta, ratio, _normalize_triplet_fractions(fractions[0], fractions[1])
+
+
+def _zb5_cache_key(
+    names: Sequence[str],
+    fractions: Sequence[float],
+    delta: float,
+    ratio: float,
+    config: InverseSearchConfig,
+) -> tuple[Any, ...]:
+    """Сформировать канонический ключ кэша Z_B5."""
+    active = tuple(
+        sorted(
+            (name, round(float(fraction), 12))
+            for name, fraction in zip(names, fractions)
+            if fraction > 1e-12
+        )
+    )
+    return (
+        active,
+        round(delta, 9),
+        round(ratio, 9),
+        config.n_cells,
+        round(config.cfl, 9),
+        round(config.dt_s, 12),
+        config.integration_method,
+        config.steps_max,
+        ZB5_TEMPERATURES_K,
+    )
+
+
+def _canonicalize_zb5_point(
+    point: MixturePoint,
+    names: Sequence[str],
+    fractions: Sequence[float],
+) -> MixturePoint:
+    values = tuple(float(value) for value in fractions)
+    if len(values) == 3:
+        values = _normalize_triplet_fractions(values[0], values[1])
+    by_name = {name: value for name, value in zip(names, values)}
+    canonical_names = tuple(sorted(by_name))
+    canonical_fractions = tuple(by_name[name] for name in canonical_names)
+    total_charge = sum(point.masses_kg)
+    return replace(
+        point,
+        component_names=canonical_names,
+        fractions=canonical_fractions,
+        masses_kg=tuple(total_charge * value for value in canonical_fractions),
+    )
+
+
+def _adapt_zb5_point(
+    point: MixturePoint,
+    names: Sequence[str],
+    fractions: Sequence[float],
+) -> MixturePoint:
+    values = tuple(float(value) for value in fractions)
+    if len(values) == 3:
+        values = _normalize_triplet_fractions(values[0], values[1])
+    total_charge = sum(point.masses_kg)
+    return replace(
+        point,
+        component_names=tuple(names),
+        fractions=values,
+        masses_kg=tuple(total_charge * value for value in values),
+    )
+
+
+def _evaluate_zb5_vectors(
+    vectors: Sequence[Sequence[float]],
+    names: Sequence[str],
+    config: InverseSearchConfig,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    executor: Executor | None,
+    generation: int,
+    source: str,
+    cache_lock: threading.Lock | None = None,
+) -> list[InverseEvaluation]:
+    """Рассчитать пакет проб с общим кэшем Z_B5."""
+    component_count = len(names)
+    decoded = [_decode_zb5_vector(vector, component_count, config) for vector in vectors]
+    missing: dict[tuple[Any, ...], tuple[float, float, tuple[float, ...]]] = {}
+    for delta, ratio, fractions in decoded:
+        key = _zb5_cache_key(names, fractions, delta, ratio, config)
+        if cache_lock:
+            with cache_lock:
+                present = key in cache
+        else:
+            present = key in cache
+        if not present:
+            missing[key] = (delta, ratio, fractions)
+
+    if missing:
+        jobs = [
+            ZB5Job(
+                component_names=tuple(names),
+                fractions=item[2],
+                delta_kg_m3=item[0],
+                charge_ratio=item[1],
+                n_cells=config.n_cells,
+                cfl=config.cfl,
+                dt_s=config.dt_s,
+                integration_method=config.integration_method,
+                steps_max=config.steps_max,
+            )
+            for item in missing.values()
+        ]
+        if executor:
+            futures = [executor.submit(_evaluate_zb5_job, job) for job in jobs]
+            points = [future.result() for future in futures]
+        else:
+            points = [_evaluate_zb5_job(job) for job in jobs]
+        canonical = [
+            _canonicalize_zb5_point(point, names, item[2])
+            for point, item in zip(points, missing.values())
+        ]
+        if cache_lock:
+            with cache_lock:
+                cache.update(zip(missing, canonical))
+        else:
+            cache.update(zip(missing, canonical))
+
+    evaluations: list[InverseEvaluation] = []
+    for delta, ratio, fractions in decoded:
+        key = _zb5_cache_key(names, fractions, delta, ratio, config)
+        if cache_lock:
+            with cache_lock:
+                cached = cache[key]
+        else:
+            cached = cache[key]
+        point = _adapt_zb5_point(cached, names, fractions)
+        score, violation = _score_zb5_point(point)
+        evaluations.append(
+            InverseEvaluation(
+                delta_kg_m3=delta,
+                charge_ratio=ratio,
+                alpha=fractions[0],
+                score=score,
+                violation=violation,
+                point=point,
+                generation=generation,
+                source=source,
+                fractions=fractions,
+            )
+        )
+    return evaluations
+
+
+def _encode_zb5_evaluation(
+    evaluation: InverseEvaluation,
+    config: InverseSearchConfig,
+    component_count: int,
+) -> tuple[float, ...]:
+    if component_count == 2:
+        return _encode_evaluation(evaluation, config)
+    return _encode_triplet_evaluation(evaluation, config)
+
+
+def _local_zb5_refinement(
+    start: InverseEvaluation,
+    names: Sequence[str],
+    config: InverseSearchConfig,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    executor: Executor | None,
+    evaluations: list[InverseEvaluation],
+    cache_lock: threading.Lock | None,
+) -> InverseEvaluation:
+    """Выполнить координатное уточнение по критерию Z_B5."""
+    component_count = len(names)
+    current = start
+    for iteration in range(12):
+        encoded = _encode_zb5_evaluation(current, config, component_count)
+        candidates: list[tuple[float, ...]] = []
+        delta_index = int(encoded[0])
+        ratio_index = int(encoded[1])
+        for index in (delta_index - 1, delta_index + 1):
+            if 0 <= index < len(config.delta_values):
+                candidates.append((float(index), encoded[1], *encoded[2:]))
+        for index in (ratio_index - 1, ratio_index + 1):
+            if 0 <= index < len(config.charge_ratio_values):
+                candidates.append((encoded[0], float(index), *encoded[2:]))
+        for coordinate in range(2, len(encoded)):
+            for direction in (-1.0, 1.0):
+                trial = list(encoded)
+                trial[coordinate] = min(max(trial[coordinate] + direction * config.alpha_step, 0.0), 1.0)
+                candidates.append(tuple(trial))
+        probes = _evaluate_zb5_vectors(
+            candidates,
+            names,
+            config,
+            cache,
+            executor,
+            generation=iteration,
+            source="hooke_jeeves",
+            cache_lock=cache_lock,
+        )
+        evaluations.extend(probes)
+        candidate = min(probes, key=lambda item: item.score, default=current)
+        if candidate.score < current.score - 1e-14:
+            current = candidate
+        else:
+            break
+    return current
+
+
+@dataclass
+class ZB5OptimizationResult:
+    """Результат Z_B5-оптимизации фиксированного состава компонентов."""
+
+    powder_names: tuple[str, ...]
+    config: InverseSearchConfig
+    evaluations: list[InverseEvaluation]
+    history: list[dict[str, Any]]
+    best_evaluation: InverseEvaluation
+    best_feasible: InverseEvaluation | None
+    stop_reason: str
+    execution_time_s: float
+    evaluation_cache: dict[tuple[Any, ...], MixturePoint] = field(default_factory=dict, repr=False)
+
+    @property
+    def powder_a(self) -> str:
+        return self.powder_names[0]
+
+    @property
+    def powder_b(self) -> str:
+        return self.powder_names[1]
+
+    @property
+    def powder_c(self) -> str | None:
+        return self.powder_names[2] if len(self.powder_names) > 2 else None
+
+
+@dataclass
+class ZB5SingleOptimizationResult:
+    """Полная сетка Z_B5 для одного чистого пороха."""
+
+    powder_name: str
+    reference_powder: str
+    config: InverseSearchConfig
+    evaluations: list[InverseEvaluation]
+    best_evaluation: InverseEvaluation
+    best_feasible: InverseEvaluation | None
+    evaluation_cache: dict[tuple[Any, ...], MixturePoint] = field(default_factory=dict, repr=False)
+
+    @property
+    def powder_names(self) -> tuple[str, str]:
+        return self.powder_name, self.reference_powder
+
+    @property
+    def powder_a(self) -> str:
+        return self.powder_name
+
+    @property
+    def powder_b(self) -> str:
+        return self.reference_powder
+
+
+@dataclass
+class ZB5PowderScreeningResult:
+    powder_name: str
+    best_evaluation: InverseEvaluation
+    probes_count: int
+
+    def to_row(self, rank: int) -> dict[str, Any]:
+        row = self.best_evaluation.to_row(
+            self.powder_name,
+            self.best_evaluation.point.component_names[-1],
+            True,
+        )
+        row.update(
+            {
+                "screening_rank": rank,
+                "screening_powder": self.powder_name,
+                "screening_probes": self.probes_count,
+                "screening_score": self.best_evaluation.score,
+            }
+        )
+        return row
+
+
+@dataclass
+class ZB5ScreeningRun:
+    results: list[ZB5PowderScreeningResult]
+    top_powders: tuple[str, ...]
+    top_n: int
+    execution_time_s: float
+
+
+def _validate_powders(powders: Sequence[str]) -> tuple[str, ...]:
+    names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
+    if len(names) < 2:
+        raise SensitivityInputError("Для Z_B5 нужны минимум два пороха")
+    return names
+
+
+def screen_zb5_powders(
+    powders: Sequence[str],
+    config: InverseSearchConfig,
+    *,
+    top_n: int = DEFAULT_SCREEN_TOP_POWDERS,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> ZB5ScreeningRun:
+    """Выполнить дешёвый screening по критерию Z_B5."""
+    names = _validate_powders(powders)
+    if not isinstance(top_n, int) or top_n <= 0:
+        raise SensitivityInputError("top_n должен быть положительным целым числом")
+    started = time.perf_counter()
+    screening_config = _screening_config(config)
+    vectors = _screening_vectors(screening_config)
+    shared_cache = cache if cache is not None else {}
+    lock = cache_lock or threading.Lock()
+    results: list[ZB5PowderScreeningResult] = []
+    reference = names[0]
+    _notify_progress(progress_callback, "zb5_screening", 0, len(names), {})
+    for name in names:
+        probe = names[1] if name == reference else reference
+        evaluations = _evaluate_zb5_vectors(
+            vectors,
+            (name, probe),
+            screening_config,
+            shared_cache,
+            executor,
+            generation=0,
+            source="zb5_screening",
+            cache_lock=lock,
+        )
+        best = min(evaluations, key=lambda item: item.score)
+        results.append(ZB5PowderScreeningResult(name, best, len(evaluations)))
+        _notify_progress(
+            progress_callback,
+            "zb5_screening",
+            len(results),
+            len(names),
+            {
+                "powder": name,
+                "best_score": best.score,
+                "best_z_b5": best.point.metrics.get("Z_B5"),
+            },
+        )
+    results.sort(key=lambda item: (item.best_evaluation.score, item.powder_name))
+    selected = tuple(item.powder_name for item in results[: min(top_n, len(results))])
+    return ZB5ScreeningRun(results, selected, len(selected), time.perf_counter() - started)
+
+
+def refine_zb5_single_powders(
+    powders: Sequence[str],
+    all_powders: Sequence[str],
+    config: InverseSearchConfig,
+    *,
+    executor: Executor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    cache_lock: threading.Lock,
+    progress_callback: ProgressCallback | None = None,
+) -> list[ZB5SingleOptimizationResult]:
+    """Уточнить чистые пороха на полной сетке Z_B5."""
+    available = tuple(dict.fromkeys(name.strip() for name in all_powders if name.strip()))
+    vectors = [
+        (float(delta_index), float(ratio_index), 1.0)
+        for delta_index in range(len(config.delta_values))
+        for ratio_index in range(len(config.charge_ratio_values))
+    ]
+    results: list[ZB5SingleOptimizationResult] = []
+    _notify_progress(progress_callback, "zb5_single", 0, len(powders), {})
+    for name in powders:
+        reference = next(item for item in available if item != name)
+        evaluations = _evaluate_zb5_vectors(
+            vectors,
+            (name, reference),
+            config,
+            cache,
+            executor,
+            generation=0,
+            source="zb5_single_full_grid",
+            cache_lock=cache_lock,
+        )
+        best = min(evaluations, key=lambda item: item.score)
+        feasible = min(
+            (item for item in evaluations if item.point.feasible),
+            key=lambda item: item.score,
+            default=None,
+        )
+        results.append(ZB5SingleOptimizationResult(name, reference, config, evaluations, best, feasible, cache))
+        _notify_progress(
+            progress_callback,
+            "zb5_single",
+            len(results),
+            len(powders),
+            {"powder": name, "best_score": best.score, "best_z_b5": best.point.metrics.get("Z_B5")},
+        )
+    return results
+
+
+def run_zb5_optimization(
+    component_names: Sequence[str],
+    config: InverseSearchConfig | None = None,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> ZB5OptimizationResult:
+    """Запустить DE для фиксированной пары или тройки компонентов."""
+    config = config or InverseSearchConfig()
+    config.validate()
+    names = tuple(name.strip() for name in component_names)
+    if len(names) not in (2, 3) or len(set(names)) != len(names) or any(not name for name in names):
+        raise SensitivityInputError("Для Z_B5 нужны две или три разные марки пороха")
+    started = time.perf_counter()
+    shared_cache = cache if cache is not None else {}
+    lock = cache_lock or threading.Lock()
+    owns_executor = executor is None and config.workers > 1
+    worker_executor = ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
+    evaluations: list[InverseEvaluation] = []
+    history: list[dict[str, Any]] = []
+    component_count = len(names)
+    population = (
+        _initial_population(config)
+        if component_count == 2
+        else _initial_triplet_population(config)
+    )
+    rng = random.Random(config.seed)
+    try:
+        current = _evaluate_zb5_vectors(
+            population,
+            names,
+            config,
+            shared_cache,
+            worker_executor,
+            generation=0,
+            source="zb5_initial_population",
+            cache_lock=lock,
+        )
+        evaluations.extend(current)
+        global_best = min(current, key=lambda item: item.score)
+        best_feasible = min(
+            (item for item in current if item.point.feasible),
+            key=lambda item: item.score,
+            default=None,
+        )
+        stall = 0
+        for generation in range(1, config.generations + 1):
+            trials = [
+                (
+                    _mutate_and_crossover(population, index, rng, config)
+                    if component_count == 2
+                    else _mutate_and_crossover_triplet(population, index, rng, config)
+                )
+                for index in range(config.population_size)
+            ]
+            trial_evaluations = _evaluate_zb5_vectors(
+                trials,
+                names,
+                config,
+                shared_cache,
+                worker_executor,
+                generation=generation,
+                source="zb5_de_trial",
+                cache_lock=lock,
+            )
+            evaluations.extend(trial_evaluations)
+            next_population: list[tuple[float, ...]] = []
+            next_evaluations: list[InverseEvaluation] = []
+            for parent, trial, trial_vector in zip(current, trial_evaluations, trials):
+                if trial.score < parent.score - 1e-14:
+                    next_population.append(tuple(trial_vector))
+                    next_evaluations.append(trial)
+                else:
+                    next_population.append(_encode_zb5_evaluation(parent, config, component_count))
+                    next_evaluations.append(parent)
+            current = next_evaluations
+            population = next_population
+            generation_best = min(current, key=lambda item: item.score)
+            if generation_best.score < global_best.score - 1e-14:
+                global_best = generation_best
+                stall = 0
+            else:
+                stall += 1
+            generation_feasible = min(
+                (item for item in current if item.point.feasible),
+                key=lambda item: item.score,
+                default=None,
+            )
+            if generation_feasible and (
+                best_feasible is None or generation_feasible.score < best_feasible.score
+            ):
+                best_feasible = generation_feasible
+            history.append(
+                {
+                    "generation": generation,
+                    "global_best_score": global_best.score,
+                    "best_Z_B5": global_best.point.metrics.get("Z_B5"),
+                    "best_abs_Z_B5": global_best.point.metrics.get("abs_Z_B5"),
+                    "best_l_m_minus50_m": global_best.point.metrics.get("l_m_minus50_m"),
+                    "best_l_m_plus20_m": global_best.point.metrics.get("l_m_plus20_m"),
+                    "best_l_m_plus50_m": global_best.point.metrics.get("l_m_plus50_m"),
+                    "cache_size": len(shared_cache),
+                    "stall_generations": stall,
+                }
+            )
+            _notify_progress(
+                progress_callback,
+                "zb5_de",
+                generation,
+                config.generations,
+                {
+                    "best_score": global_best.score,
+                    "best_z_b5": global_best.point.metrics.get("Z_B5"),
+                },
+            )
+            if stall >= config.stall_generations:
+                break
+
+        global_best = _local_zb5_refinement(
+            global_best,
+            names,
+            config,
+            shared_cache,
+            worker_executor,
+            evaluations,
+            lock,
+        )
+        if global_best.point.feasible and (
+            best_feasible is None or global_best.score < best_feasible.score
+        ):
+            best_feasible = global_best
+        stop_reason = "stall" if history and history[-1]["stall_generations"] >= config.stall_generations else "generations_max"
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+    return ZB5OptimizationResult(
+        powder_names=names,
+        config=config,
+        evaluations=evaluations,
+        history=history,
+        best_evaluation=global_best,
+        best_feasible=best_feasible,
+        stop_reason=stop_reason,
+        execution_time_s=time.perf_counter() - started,
+        evaluation_cache=shared_cache,
+    )
+
+
+def _active_components(evaluation: InverseEvaluation) -> int:
+    return sum(value > 1e-12 for value in (evaluation.fractions or evaluation.point.fractions))
+
+
+def _best_zb5_category(result: ZB5OptimizationResult, component_count: int) -> InverseEvaluation | None:
+    candidates = [
+        item for item in result.evaluations
+        if _active_components(item) == component_count
+    ]
+    feasible = [item for item in candidates if item.point.feasible]
+    return min(feasible or candidates, key=lambda item: item.score, default=None)
+
+
+@dataclass
+class ZB5BatchResult:
+    config: InverseSearchConfig
+    screening: ZB5ScreeningRun
+    single_results: list[ZB5SingleOptimizationResult]
+    candidate_pairs: list[tuple[str, str]]
+    fast_pair_results: list[ZB5OptimizationResult]
+    final_pair_results: list[ZB5OptimizationResult]
+    candidate_triplets: list[tuple[str, str, str]]
+    fast_triplet_results: list[ZB5OptimizationResult]
+    final_triplet_results: list[ZB5OptimizationResult]
+    cache_size: int
+    execution_time_s: float
+
+    def best_category_candidate(self, count: int) -> tuple[Any, InverseEvaluation] | None:
+        candidates: list[tuple[Any, InverseEvaluation]] = []
+        if count == 1:
+            candidates.extend(
+                (item, item.best_feasible or item.best_evaluation)
+                for item in self.single_results
+            )
+        for result in self.final_pair_results + self.final_triplet_results:
+            evaluation = _best_zb5_category(result, count)
+            if evaluation is not None:
+                candidates.append((result, evaluation))
+        feasible = [item for item in candidates if item[1].point.feasible]
+        return min(feasible or candidates, key=lambda item: item[1].score, default=None)
+
+    def final_summary_rows(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for count, category in ((1, "single_component"), (2, "two_component"), (3, "three_component")):
+            candidate = self.best_category_candidate(count)
+            if candidate is None:
+                continue
+            result, evaluation = candidate
+            names = result.powder_names
+            row = evaluation.to_row(names[0], names[1], True, component_names=names)
+            row.update(
+                {
+                    "summary_category": category,
+                    "component_count": count,
+                    "components": " + ".join(
+                        name for name, fraction in zip(names, evaluation.fractions or evaluation.point.fractions)
+                        if fraction > 1e-12
+                    ),
+                    "selected_feasible": evaluation.point.feasible,
+                    "Z_B5": evaluation.point.metrics.get("Z_B5"),
+                    "abs_Z_B5": evaluation.point.metrics.get("abs_Z_B5"),
+                }
+            )
+            rows.append(row)
+        return rows
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "criterion": "Z_B5",
+            "formula": "(l_m_minus50 - l_m_plus50) / l_m_plus20",
+            "temperatures_C": list(ZB5_TEMPERATURES_C),
+            "config": self.config.to_dict(),
+            "top_powders": list(self.screening.top_powders),
+            "screening_count": len(self.screening.results),
+            "single_results_count": len(self.single_results),
+            "fast_pairs_count": len(self.fast_pair_results),
+            "final_pairs_count": len(self.final_pair_results),
+            "fast_triplets_count": len(self.fast_triplet_results),
+            "final_triplets_count": len(self.final_triplet_results),
+            "cache_size": self.cache_size,
+            "execution_time_s": self.execution_time_s,
+            "final_summary": self.final_summary_rows(),
+        }
+
+
+def _run_zb5_stage(
+    compositions: Sequence[Sequence[str]],
+    stage: str,
+    runner: Callable[[int, tuple[str, ...]], ZB5OptimizationResult],
+    workers: int,
+    progress_callback: ProgressCallback | None,
+) -> list[ZB5OptimizationResult]:
+    normalized = [tuple(item) for item in compositions]
+    _notify_progress(progress_callback, stage, 0, len(normalized), {})
+    if not normalized:
+        return []
+    results: list[ZB5OptimizationResult | None] = [None] * len(normalized)
+    with ThreadPoolExecutor(max_workers=min(max(1, workers), len(normalized))) as pool:
+        future_to_index = {
+            pool.submit(runner, index, composition): index
+            for index, composition in enumerate(normalized)
+        }
+        completed = 0
+        for future in as_completed(future_to_index):
+            index = future_to_index[future]
+            result = future.result()
+            results[index] = result
+            completed += 1
+            best = result.best_feasible or result.best_evaluation
+            _notify_progress(
+                progress_callback,
+                stage,
+                completed,
+                len(normalized),
+                {
+                    "components": normalized[index],
+                    "best_score": best.score,
+                    "best_z_b5": best.point.metrics.get("Z_B5"),
+                },
+            )
+    return [item for item in results if item is not None]
+
+
+def run_all_zb5_compositions(
+    powders: Sequence[str] | None = None,
+    config: InverseSearchConfig | None = None,
+    *,
+    screen_top_n: int = DEFAULT_SCREEN_TOP_POWDERS,
+    fast_pair_limit: int = DEFAULT_FAST_PAIR_LIMIT,
+    fast_triplet_limit: int = 50,
+    final_pair_limit: int = DEFAULT_FINAL_PAIR_LIMIT,
+    final_triplet_limit: int = 10,
+    progress_callback: ProgressCallback | None = None,
+) -> ZB5BatchResult:
+    """Выполнить полный batch Z_B5 для одиночных составов, пар и троек."""
+    config = config or InverseSearchConfig()
+    config.validate()
+    for value, label in (
+        (screen_top_n, "screen_top_n"),
+        (fast_pair_limit, "fast_pair_limit"),
+        (fast_triplet_limit, "fast_triplet_limit"),
+        (final_pair_limit, "final_pair_limit"),
+        (final_triplet_limit, "final_triplet_limit"),
+    ):
+        if not isinstance(value, int) or value <= 0:
+            raise SensitivityInputError(f"{label} должен быть положительным целым числом")
+    all_names = _validate_powders(powders if powders is not None else get_powder_names())
+    started = time.perf_counter()
+    cache: dict[tuple[Any, ...], MixturePoint] = {}
+    cache_lock = threading.Lock()
+    owns_executor = config.workers > 1
+    executor = ProcessPoolExecutor(max_workers=config.workers) if owns_executor else None
+    try:
+        screening = screen_zb5_powders(
+            all_names,
+            config,
+            top_n=screen_top_n,
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            progress_callback=progress_callback,
+        )
+        singles = refine_zb5_single_powders(
+            screening.top_powders,
+            all_names,
+            config,
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            progress_callback=progress_callback,
+        )
+        pairs = list(combinations(screening.top_powders, 2))[:fast_pair_limit]
+        triplets = list(combinations(screening.top_powders, 3))[:fast_triplet_limit]
+        fast_config = _screening_config(config)
+
+        def fast_pair(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
+            return run_zb5_optimization(
+                names,
+                replace(fast_config, seed=config.seed + index),
+                executor=executor,
+                cache=cache,
+                cache_lock=cache_lock,
+            )
+
+        def fast_triplet(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
+            return run_zb5_optimization(
+                names,
+                replace(fast_config, seed=config.seed + 1_000 + index),
+                executor=executor,
+                cache=cache,
+                cache_lock=cache_lock,
+            )
+
+        fast_pairs = _run_zb5_stage(pairs, "zb5_fast_pairs", fast_pair, config.workers, progress_callback)
+        fast_triplets = _run_zb5_stage(triplets, "zb5_fast_triplets", fast_triplet, config.workers, progress_callback)
+        final_pairs_with_scores = sorted(
+            zip(pairs, fast_pairs),
+            key=lambda item: (item[1].best_feasible or item[1].best_evaluation).score,
+        )[:final_pair_limit]
+        final_triplets_with_scores = sorted(
+            zip(triplets, fast_triplets),
+            key=lambda item: (item[1].best_feasible or item[1].best_evaluation).score,
+        )[:final_triplet_limit]
+        final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
+
+        def final_pair(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
+            return run_zb5_optimization(
+                names,
+                replace(final_config, seed=config.seed + 10_000 + index),
+                executor=executor,
+                cache=cache,
+                cache_lock=cache_lock,
+            )
+
+        def final_triplet(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
+            return run_zb5_optimization(
+                names,
+                replace(final_config, seed=config.seed + 20_000 + index),
+                executor=executor,
+                cache=cache,
+                cache_lock=cache_lock,
+            )
+
+        final_pairs = _run_zb5_stage(
+            [item[0] for item in final_pairs_with_scores],
+            "zb5_final_pairs",
+            final_pair,
+            config.workers,
+            progress_callback,
+        )
+        final_triplets = _run_zb5_stage(
+            [item[0] for item in final_triplets_with_scores],
+            "zb5_final_triplets",
+            final_triplet,
+            config.workers,
+            progress_callback,
+        )
+        return ZB5BatchResult(
+            config=config,
+            screening=screening,
+            single_results=singles,
+            candidate_pairs=pairs,
+            fast_pair_results=fast_pairs,
+            final_pair_results=final_pairs,
+            candidate_triplets=triplets,
+            fast_triplet_results=fast_triplets,
+            final_triplet_results=final_triplets,
+            cache_size=len(cache),
+            execution_time_s=time.perf_counter() - started,
+        )
+    finally:
+        if owns_executor and executor is not None:
+            executor.shutdown(wait=True)
+
+
+def _format_zb5_number(value: Any, spec: str = ".6g") -> str:
+    return "—" if value is None else format(float(value), spec)
+
+
+def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    """Отформатировать финальную сводку Z_B5 для терминала."""
+    if not rows:
+        return "Финальная сводная таблица Z_B5: нет найденных решений."
+    labels = {
+        "single_component": "Одна компонента",
+        "two_component": "Две компоненты",
+        "three_component": "Три компоненты",
+    }
+    table: list[list[str]] = []
+    for row in rows:
+        names = [row.get("powder_a"), row.get("powder_b"), row.get("powder_c")]
+        percentages = row.get("mass_percentages") or []
+        composition = ", ".join(
+            f"{name}={float(percent):.2f}%"
+            for name, percent in zip(names, percentages)
+            if name and float(percent) > 1e-12
+        )
+        table.append(
+            [
+                labels.get(str(row.get("summary_category")), str(row.get("summary_category"))),
+                composition,
+                _format_zb5_number(row.get("l_m_minus50_m"), ".3f"),
+                _format_zb5_number(row.get("l_m_plus20_m"), ".3f"),
+                _format_zb5_number(row.get("l_m_plus50_m"), ".3f"),
+                _format_zb5_number(row.get("Z_B5"), ".6g"),
+                _format_zb5_number(row.get("abs_Z_B5"), ".6g"),
+                "да" if row.get("selected_feasible") else "нет",
+            ]
+        )
+    headers = ["Категория", "Состав, массовые %", "l_m −50, м", "l_m +20, м", "l_m +50, м", "Z_B5", "|Z_B5|", "Допустимо"]
+    widths = [max(len(headers[i]), *(len(row[i]) for row in table)) for i in range(len(headers))]
+    separator = "+-" + "-+-".join("-" * width for width in widths) + "-+"
+    lines = ["Финальная сводная таблица Z_B5:", separator]
+    lines.append("| " + " | ".join(header.ljust(width) for header, width in zip(headers, widths)) + " |")
+    lines.append(separator)
+    for row in table:
+        lines.append("| " + " | ".join(value.ljust(width) for value, width in zip(row, widths)) + " |")
+    lines.append(separator)
+    return "\n".join(lines)
+
+
+def _build_zb5_map_rows(
+    result: ZB5OptimizationResult | ZB5SingleOptimizationResult,
+    evaluation: InverseEvaluation,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    executor: Executor | None,
+) -> list[dict[str, Any]]:
+    names = result.powder_names
+    fractions = tuple(evaluation.fractions or evaluation.point.fractions)
+    vectors: list[tuple[float, ...]] = []
+    for delta_index in range(len(result.config.delta_values)):
+        for ratio_index in range(len(result.config.charge_ratio_values)):
+            if len(names) == 2:
+                vectors.append((float(delta_index), float(ratio_index), fractions[0]))
+            else:
+                vectors.append((float(delta_index), float(ratio_index), fractions[0], fractions[1]))
+    evaluations = _evaluate_zb5_vectors(
+        vectors,
+        names,
+        result.config,
+        cache,
+        executor,
+        generation=evaluation.generation,
+        source="zb5_final_map",
+        cache_lock=threading.Lock(),
+    )
+    rows: list[dict[str, Any]] = []
+    for item in evaluations:
+        row = item.to_row(names[0], names[1], component_names=names)
+        row.update(
+            {
+                "criterion": "Z_B5",
+                "criterion_Z_B5": item.point.metrics.get("Z_B5"),
+                "criterion_abs_Z_B5": item.point.metrics.get("abs_Z_B5"),
+            }
+        )
+        rows.append(row)
+    return rows
+
+
+def _save_zb5_maps(
+    result: ZB5BatchResult,
+    graphs_dir: Path,
+    tables_dir: Path,
+    progress_callback: ProgressCallback | None = None,
+) -> None:
+    selected = [
+        (count, result.best_category_candidate(count))
+        for count in (1, 2, 3)
+    ]
+    selected = [(count, item) for count, item in selected if item is not None]
+    _notify_progress(progress_callback, "zb5_maps", 0, len(selected), {})
+    if not selected:
+        return
+    if result.single_results:
+        cache = result.single_results[0].evaluation_cache
+    elif result.final_pair_results:
+        cache = result.final_pair_results[0].evaluation_cache
+    else:
+        cache = result.final_triplet_results[0].evaluation_cache
+    executor = ProcessPoolExecutor(max_workers=result.config.workers) if result.config.workers > 1 else None
+    all_rows: list[dict[str, Any]] = []
+    maps: list[tuple[int, Any, list[dict[str, Any]]]] = []
+    try:
+        for index, (count, candidate) in enumerate(selected, 1):
+            optimization_result, evaluation = candidate
+            rows = _build_zb5_map_rows(optimization_result, evaluation, cache, executor)
+            maps.append((count, evaluation, rows))
+            all_rows.extend(rows)
+            _notify_progress(
+                progress_callback,
+                "zb5_maps",
+                index,
+                len(selected),
+                {"best_z_b5": evaluation.point.metrics.get("Z_B5")},
+            )
+    finally:
+        if executor is not None:
+            executor.shutdown(wait=True)
+    _write_csv(tables_dir / "best_Z_B5_maps.csv", all_rows)
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    values = [
+        row.get("criterion_abs_Z_B5")
+        for row in all_rows
+        if row.get("criterion_abs_Z_B5") is not None
+    ]
+    vmin, vmax = (min(values), max(values)) if values else (0.0, 1.0)
+    if math.isclose(vmin, vmax):
+        vmax = vmin + 1e-9
+    for count, evaluation, rows in maps:
+        category = {1: "single_component", 2: "two_component", 3: "three_component"}[count]
+        figure, axis = plt.subplots(figsize=(9, 6))
+        points = [row for row in rows if row.get("criterion_abs_Z_B5") is not None]
+        artist = axis.scatter(
+            [row["Delta_kg_m3"] for row in points],
+            [row["omega_over_q"] for row in points],
+            c=[row["criterion_abs_Z_B5"] for row in points],
+            cmap="viridis",
+            vmin=vmin,
+            vmax=vmax,
+            marker="s",
+            s=180,
+        )
+        axis.scatter(
+            [evaluation.delta_kg_m3],
+            [evaluation.charge_ratio],
+            marker="*",
+            s=280,
+            color="#d62728",
+            edgecolors="black",
+            zorder=5,
+        )
+        fractions = evaluation.fractions or evaluation.point.fractions
+        composition = ", ".join(
+            f"{name}: {100.0 * fraction:.2f}%"
+            for name, fraction in zip(evaluation.point.component_names, fractions)
+            if fraction > 1e-12
+        )
+        axis.set_title(f"Z_B5: {category}\n{composition}")
+        axis.set_xlabel(r"$\Delta$, кг/м³")
+        axis.set_ylabel(r"$\omega/q$")
+        axis.grid(True, linestyle=":", alpha=0.5)
+        figure.colorbar(artist, ax=axis, label=r"$|Z_{B5}|$")
+        figure.tight_layout()
+        figure.savefig(graphs_dir / f"best_{category}_Z_B5_map.png", dpi=180)
+        plt.close(figure)
+
+
+def save_zb5_batch(
+    result: ZB5BatchResult,
+    output_root: Path = ZB5_RESULTS_ROOT,
+    progress_callback: ProgressCallback | None = None,
+) -> Path:
+    """Сохранить полный результат Z_B5 в отдельный каталог."""
+    tables_dir = output_root / "Tables"
+    graphs_dir = output_root / "Graphs"
+    other_dir = output_root / "Other"
+    for directory in (tables_dir, graphs_dir, other_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+    _write_csv(tables_dir / "powder_screening_Z_B5.csv", [item.to_row(index) for index, item in enumerate(result.screening.results, 1)])
+    _write_csv(
+        tables_dir / "single_component_results_Z_B5.csv",
+        [(item.best_feasible or item.best_evaluation).to_row(item.powder_a, item.powder_b, True) for item in result.single_results],
+    )
+    _write_csv(tables_dir / "fast_pair_results_Z_B5.csv", [_zb5_result_row(item, "fast") for item in result.fast_pair_results])
+    _write_csv(tables_dir / "final_pair_results_Z_B5.csv", [_zb5_result_row(item, "final") for item in result.final_pair_results])
+    _write_csv(tables_dir / "fast_triplet_results_Z_B5.csv", [_zb5_result_row(item, "fast") for item in result.fast_triplet_results])
+    _write_csv(tables_dir / "final_triplet_results_Z_B5.csv", [_zb5_result_row(item, "final") for item in result.final_triplet_results])
+    _write_csv(tables_dir / "final_summary_Z_B5.csv", result.final_summary_rows())
+    _write_json(other_dir / "Z_B5_summary.json", result.summary())
+    _write_json(
+        other_dir / "Z_B5_metadata.json",
+        {
+            "criterion": "Z_B5",
+            "formula": "(l_m_minus50 - l_m_plus50) / l_m_plus20",
+            "temperatures_C": list(ZB5_TEMPERATURES_C),
+            "platform": platform.platform(),
+            "python_version": sys.version,
+            "config": result.config.to_dict(),
+            "cache_size": result.cache_size,
+            "execution_time_s": result.execution_time_s,
+        },
+    )
+    (other_dir / "Z_B5_run.log").write_text(
+        "\n".join(
+            [
+                f"criterion=Z_B5",
+                f"temperatures_C={ZB5_TEMPERATURES_C}",
+                f"screening_count={len(result.screening.results)}",
+                f"top_powders={len(result.screening.top_powders)}",
+                f"single_results={len(result.single_results)}",
+                f"fast_pairs={len(result.fast_pair_results)}",
+                f"final_pairs={len(result.final_pair_results)}",
+                f"fast_triplets={len(result.fast_triplet_results)}",
+                f"final_triplets={len(result.final_triplet_results)}",
+                f"cache_size={result.cache_size}",
+                f"execution_time_s={result.execution_time_s}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _save_zb5_maps(result, graphs_dir, tables_dir, progress_callback)
+    _notify_progress(progress_callback, "zb5_saving", 0, 1, {})
+    _write_json(other_dir / "Z_B5_best.json", result.summary())
+    _notify_progress(progress_callback, "zb5_saving", 1, 1, {})
+    return output_root
+
+
+def _zb5_result_row(result: ZB5OptimizationResult, stage: str) -> dict[str, Any]:
+    best = result.best_feasible or result.best_evaluation
+    names = result.powder_names
+    row = best.to_row(names[0], names[1], True, component_names=names)
+    row.update(
+        {
+            "stage": stage,
+            "stop_reason": result.stop_reason,
+            "execution_time_s": result.execution_time_s,
+            "evaluations_count": len(result.evaluations),
+            "criterion": "Z_B5",
+        }
+    )
+    return row
+
+
+def run_zb5_cli(args: argparse.Namespace) -> int:
+    """Запустить CLI Z_B5 из ``main.py`` или отдельного файла."""
+    from main import ConsoleProgressReporter
+
+    progress = ConsoleProgressReporter()
+    config = InverseSearchConfig(
+        workers=args.workers,
+        seed=args.seed,
+        population_size=args.population,
+        generations=args.generations,
+        differential_weight=args.de_f,
+        crossover_probability=args.de_cr,
+    )
+    print("Сценарий: обратная оптимизация по критерию Z_B5")
+    print("Формула: Z_B5=(l_m_minus50-l_m_plus50)/l_m_plus20; оптимизируется |Z_B5|")
+    print("Температуры: -50 °C / +20 °C / +50 °C")
+    print(
+        f"Screening: top-{args.screen_top_n}; fast pairs={args.fast_pair_limit}; "
+        f"fast triplets={args.fast_triplet_limit}; final pairs={args.final_pair_limit}; "
+        f"final triplets={args.final_triplet_limit}"
+    )
+    batch = run_all_zb5_compositions(
+        config=config,
+        screen_top_n=args.screen_top_n,
+        fast_pair_limit=args.fast_pair_limit,
+        fast_triplet_limit=args.fast_triplet_limit,
+        final_pair_limit=args.final_pair_limit,
+        final_triplet_limit=args.final_triplet_limit,
+        progress_callback=progress,
+    )
+    progress.finish()
+    print(
+        f"Screening: {len(batch.screening.results)} порохов, оставлено {len(batch.screening.top_powders)}"
+    )
+    print(
+        f"Одиночные: {len(batch.single_results)}; пары fast/final={len(batch.fast_pair_results)}/{len(batch.final_pair_results)}; "
+        f"тройки fast/final={len(batch.fast_triplet_results)}/{len(batch.final_triplet_results)}; cache={batch.cache_size}"
+    )
+    print(f"Общее время: {batch.execution_time_s:.3f} с")
+    print(format_zb5_summary_table(batch.final_summary_rows()))
+    if not args.no_save:
+        output_root = args.output_root or ZB5_RESULTS_ROOT
+        saved = save_zb5_batch(batch, output_root, progress_callback=progress)
+        progress.finish()
+        print(f"Результаты Z_B5 сохранены: {saved}")
+    return 0
+
+
+def _build_cli_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Обратная оптимизация по критерию температурной независимости Z_B5")
+    parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--seed", type=int, default=17)
+    parser.add_argument("--population", type=int, default=16)
+    parser.add_argument("--generations", type=int, default=40)
+    parser.add_argument("--de-f", type=float, default=0.6)
+    parser.add_argument("--de-cr", type=float, default=0.8)
+    parser.add_argument("--screen-top-n", type=int, default=DEFAULT_SCREEN_TOP_POWDERS)
+    parser.add_argument("--fast-pair-limit", type=int, default=DEFAULT_FAST_PAIR_LIMIT)
+    parser.add_argument("--fast-triplet-limit", type=int, default=50)
+    parser.add_argument("--final-pair-limit", type=int, default=DEFAULT_FINAL_PAIR_LIMIT)
+    parser.add_argument("--final-triplet-limit", type=int, default=10)
+    parser.add_argument("--output-root", type=Path, default=None)
+    parser.add_argument("--no-save", action="store_true")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Самостоятельная точка запуска Z_B5."""
+    args = _build_cli_parser().parse_args(argv)
+    return run_zb5_cli(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
