@@ -4,9 +4,86 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import time
 from pathlib import Path
 
 from direct_problem import reference_test_input, run_direct_problem, save_direct_result
+
+
+class ConsoleProgressReporter:
+    """Потокобезопасный по смыслу обработчик событий прогресса CLI."""
+
+    _STAGE_LABELS = {
+        "screening": "Screening порохов",
+        "fast_de": "Fast DE по парам",
+        "final_de": "Финальный DE",
+        "de": "DE поколения",
+        "maps": "Карты смеси",
+        "saving": "Сохранение результатов",
+    }
+
+    def __init__(self, width: int = 28) -> None:
+        self.width = width
+        self.stage: str | None = None
+        self.active = False
+        self.stage_started = time.perf_counter()
+        self.last_render_length = 0
+
+    def __call__(
+        self,
+        stage: str,
+        current: int,
+        total: int,
+        details: dict[str, object] | None = None,
+    ) -> None:
+        """Перерисовать одну строку прогресса."""
+        if stage != self.stage:
+            self.finish()
+            self.stage = stage
+            self.stage_started = time.perf_counter()
+        self.active = True
+        details = details or {}
+        total_safe = max(total, 0)
+        current_safe = max(0, min(current, total_safe)) if total_safe else max(current, 0)
+        fraction = current_safe / total_safe if total_safe else 0.0
+        filled = int(self.width * fraction)
+        bar = "#" * filled + "-" * (self.width - filled)
+        elapsed = time.perf_counter() - self.stage_started
+        eta = "--:--"
+        if current_safe > 0 and total_safe > current_safe:
+            remaining = elapsed * (total_safe - current_safe) / current_safe
+            eta = time.strftime("%M:%S", time.gmtime(max(0.0, remaining)))
+        label = self._STAGE_LABELS.get(stage, stage)
+        progress = f"{current_safe}/{total_safe}" if total_safe else str(current_safe)
+        suffix: list[str] = [f"ETA {eta}"]
+        if details.get("pair"):
+            suffix.append(f"pair={details['pair'][0]} + {details['pair'][1]}")
+        if details.get("powder"):
+            suffix.append(f"powder={details['powder']}")
+        if details.get("best_score") is not None:
+            suffix.append(f"best={float(details['best_score']):.6g}")
+        if details.get("best_w_pm") is not None:
+            suffix.append(f"W_pm={float(details['best_w_pm']):.6g}")
+        if details.get("component_2_percent") is not None:
+            suffix.append(f"component_2={float(details['component_2_percent']):.2f}%")
+        line = (
+            f"{label}: [{bar}] {progress} ({fraction * 100:5.1f}%) "
+            + " | ".join(suffix)
+        )
+        padding = " " * max(0, self.last_render_length - len(line))
+        print(
+            "\r" + line + padding,
+            end="",
+            flush=True,
+        )
+        self.last_render_length = len(line)
+
+    def finish(self) -> None:
+        """Перейти на новую строку после текущего progressbar."""
+        if self.active:
+            print()
+            self.active = False
+            self.last_render_length = 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -131,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
             differential_weight=args.de_f,
             crossover_probability=args.de_cr,
         )
+        progress = ConsoleProgressReporter()
         if args.all_pairs or args.pair_file is not None:
             candidate_pairs = read_pair_file(args.pair_file) if args.pair_file else None
             print("Сценарий: пакетная обратная задача")
@@ -149,7 +227,9 @@ def main(argv: list[str] | None = None) -> int:
                 screen_top_n=args.screen_top_n,
                 fast_pair_limit=args.fast_pair_limit,
                 final_pair_limit=args.final_pair_limit,
+                progress_callback=progress,
             )
+            progress.finish()
             print(
                 f"Screening: {len(batch.screening.results)} порохов, "
                 f"оставлено {len(batch.screening.top_powders)}"
@@ -182,7 +262,13 @@ def main(argv: list[str] | None = None) -> int:
                 from inverse_problem import DEFAULT_INVERSE_RESULTS_ROOT
 
                 output_root = args.output_root or DEFAULT_INVERSE_RESULTS_ROOT
-                print(f"Пакетные результаты сохранены: {save_pairwise_optimization(batch, output_root)}")
+                saved_root = save_pairwise_optimization(
+                    batch,
+                    output_root,
+                    progress_callback=progress,
+                )
+                progress.finish()
+                print(f"Пакетные результаты сохранены: {saved_root}")
                 if verification is not None:
                     print(f"Проверка сохранена: {save_inverse_verification(verification, output_root)}")
             return 0
@@ -206,7 +292,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"T0: {config.temperatures_k[0]:g} K / {config.temperatures_k[1]:g} K")
         print(f"DE: population={config.population_size}, generations={config.generations}, workers={config.workers}")
-        result = run_inverse_optimization(powder_a, powder_b, config)
+        result = run_inverse_optimization(
+            powder_a,
+            powder_b,
+            config,
+            progress_callback=progress,
+        )
+        progress.finish()
         best = result.best_feasible or result.best_evaluation
         print(f"Останов: {result.stop_reason}")
         print(f"Оценок: {len(result.evaluations)}; время: {result.execution_time_s:.3f} с")
@@ -236,7 +328,13 @@ def main(argv: list[str] | None = None) -> int:
             from inverse_problem import DEFAULT_INVERSE_RESULTS_ROOT
 
             output_root = args.output_root or DEFAULT_INVERSE_RESULTS_ROOT
-            print(f"Результаты сохранены: {save_inverse_optimization(result, output_root)}")
+            saved_root = save_inverse_optimization(
+                result,
+                output_root,
+                progress_callback=progress,
+            )
+            progress.finish()
+            print(f"Результаты сохранены: {saved_root}")
             if verification is not None:
                 print(f"Проверка сохранена: {save_inverse_verification(verification, output_root)}")
         return 0

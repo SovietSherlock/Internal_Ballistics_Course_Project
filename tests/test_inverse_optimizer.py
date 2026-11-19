@@ -169,6 +169,11 @@ class InverseOptimizerTests(unittest.TestCase):
             generations=1,
             stall_generations=2,
         )
+        progress_events: list[tuple[str, int, int]] = []
+
+        def progress(stage: str, current: int, total: int, details: dict[str, object]) -> None:
+            progress_events.append((stage, current, total))
+
         with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
             batch = run_pairwise_optimization(
                 ("A", "B", "C"),
@@ -176,11 +181,19 @@ class InverseOptimizerTests(unittest.TestCase):
                 screen_top_n=2,
                 fast_pair_limit=1,
                 final_pair_limit=1,
+                progress_callback=progress,
             )
         self.assertEqual(len(batch.screening.results), 3)
         self.assertEqual(len(batch.fast_results), 1)
         self.assertEqual(len(batch.final_results), 1)
         self.assertGreater(batch.cache_size, 0)
+        self.assertEqual(
+            {event[0] for event in progress_events},
+            {"screening", "fast_de", "final_de"},
+        )
+        self.assertIn(("screening", 3, 3), progress_events)
+        self.assertIn(("fast_de", 1, 1), progress_events)
+        self.assertIn(("final_de", 1, 1), progress_events)
 
     def test_mixture_progression_contains_three_maps_and_criterion_values(self) -> None:
         def fake_worker(job: InverseJob) -> MixturePoint:

@@ -19,11 +19,25 @@ import random
 import sys
 import threading
 import time
-from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from itertools import combinations
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+ProgressCallback = Callable[[str, int, int, Mapping[str, Any]], None]
+
+
+def _notify_progress(
+    callback: ProgressCallback | None,
+    stage: str,
+    current: int,
+    total: int,
+    details: Mapping[str, Any] | None = None,
+) -> None:
+    """Передать событие прогресса в консольный или тестовый обработчик."""
+    if callback is not None:
+        callback(stage, current, total, details or {})
 
 from direct_problem import run_direct_problem
 from pyballistics import get_powder_names
@@ -642,6 +656,7 @@ def run_inverse_optimization(
     executor: Executor | None = None,
     cache: dict[tuple[Any, ...], MixturePoint] | None = None,
     cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> InverseOptimizationResult:
     """Запустить DE/rand/1/bin и локальное уточнение для пары порохов.
 
@@ -750,6 +765,19 @@ def run_inverse_optimization(
                     "cache_size": len(shared_cache),
                     "stall_generations": stall,
                 }
+            )
+            _notify_progress(
+                progress_callback,
+                "de",
+                generation,
+                config.generations,
+                {
+                    "best_score": global_best.score,
+                    "best_w_pm": global_best.point.metrics.get("W_pm_plus20_m3"),
+                    "best_alpha": global_best.alpha,
+                    "best_Delta_kg_m3": global_best.delta_kg_m3,
+                    "best_omega_over_q": global_best.charge_ratio,
+                },
             )
             progression_snapshots.append(
                 OptimizationSnapshot(
@@ -1143,6 +1171,7 @@ def build_mixture_progression(
     executor: Executor | None = None,
     cache: dict[tuple[Any, ...], MixturePoint] | None = None,
     cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> MixtureProgression:
     """Рассчитать три карты ``W_pm(Delta, omega/q)`` для лучшей смеси.
 
@@ -1170,6 +1199,7 @@ def build_mixture_progression(
         else executor
     )
     snapshots: list[CriterionMapSnapshot] = []
+    _notify_progress(progress_callback, "maps", 0, len(selected), {})
     try:
         for snapshot in selected:
             alpha = snapshot.evaluation.alpha
@@ -1219,6 +1249,17 @@ def build_mixture_progression(
                     evaluation=snapshot.evaluation,
                     rows=rows,
                 )
+            )
+            _notify_progress(
+                progress_callback,
+                "maps",
+                len(snapshots),
+                len(selected),
+                {
+                    "stage": snapshot.phase,
+                    "alpha_component_a": alpha,
+                    "component_2_percent": 100.0 * component_2_fraction,
+                },
             )
     finally:
         if owns_executor and worker_executor is not None:
@@ -1288,6 +1329,7 @@ def screen_powders(
     executor: Executor | None = None,
     cache: dict[tuple[Any, ...], MixturePoint] | None = None,
     cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> PowderScreeningRun:
     """Быстро ранжировать чистые пороха и оставить ``top_n`` кандидатов.
 
@@ -1314,6 +1356,7 @@ def screen_powders(
         ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
     )
     results: list[PowderScreeningResult] = []
+    _notify_progress(progress_callback, "screening", 0, len(names), {})
 
     try:
         for powder_name in names:
@@ -1336,6 +1379,17 @@ def screen_powders(
                     best_evaluation=best,
                     probes_count=len(evaluations),
                 )
+            )
+            _notify_progress(
+                progress_callback,
+                "screening",
+                len(results),
+                len(names),
+                {
+                    "powder": powder_name,
+                    "best_score": best.score,
+                    "best_w_pm": best.point.metrics.get("W_pm_plus20_m3"),
+                },
             )
     finally:
         if owns_executor and worker_executor is not None:
@@ -1423,6 +1477,7 @@ def run_pairwise_optimization(
     executor: Executor | None = None,
     cache: dict[tuple[Any, ...], MixturePoint] | None = None,
     cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> PairwiseOptimizationResult:
     """Выполнить screening, сокращённый DE и точный DE для лучших пар.
 
@@ -1475,6 +1530,7 @@ def run_pairwise_optimization(
             executor=worker_executor,
             cache=shared_cache,
             cache_lock=shared_cache_lock,
+            progress_callback=progress_callback,
         )
         if explicit_pairs is not None:
             pairs = list(explicit_pairs)
@@ -1495,13 +1551,39 @@ def run_pairwise_optimization(
                 cache_lock=shared_cache_lock,
             )
 
-        fast_results: list[InverseOptimizationResult] = []
+        _notify_progress(progress_callback, "fast_de", 0, len(pairs), {})
+        fast_results: list[InverseOptimizationResult | None] = [None] * len(pairs)
         if pairs:
             with ThreadPoolExecutor(max_workers=min(config.workers, len(pairs))) as pair_pool:
-                fast_results = list(pair_pool.map(run_fast, enumerate(pairs)))
+                future_to_index = {
+                    pair_pool.submit(run_fast, item): item[0]
+                    for item in enumerate(pairs)
+                }
+                completed = 0
+                for future in as_completed(future_to_index):
+                    index = future_to_index[future]
+                    fast_results[index] = future.result()
+                    completed += 1
+                    fast_best = fast_results[index]
+                    _notify_progress(
+                        progress_callback,
+                        "fast_de",
+                        completed,
+                        len(pairs),
+                        {
+                            "pair": pairs[index],
+                            "best_score": _result_score(fast_best),
+                            "best_w_pm": (
+                                (fast_best.best_feasible or fast_best.best_evaluation)
+                                .point.metrics.get("W_pm_plus20_m3")
+                            ),
+                        },
+                    )
+
+        complete_fast_results = [item for item in fast_results if item is not None]
 
         final_candidates = sorted(
-            zip(pairs, fast_results),
+            zip(pairs, complete_fast_results),
             key=lambda item: (_result_score(item[1]), item[0]),
         )[:final_pair_limit]
         final_pairs = [pair for pair, _ in final_candidates]
@@ -1518,17 +1600,41 @@ def run_pairwise_optimization(
                 cache_lock=shared_cache_lock,
             )
 
-        final_results: list[InverseOptimizationResult] = []
+        _notify_progress(progress_callback, "final_de", 0, len(final_pairs), {})
+        final_results: list[InverseOptimizationResult | None] = [None] * len(final_pairs)
         if final_pairs:
             with ThreadPoolExecutor(max_workers=min(config.workers, len(final_pairs))) as pair_pool:
-                final_results = list(pair_pool.map(run_final, enumerate(final_pairs)))
+                future_to_index = {
+                    pair_pool.submit(run_final, item): item[0]
+                    for item in enumerate(final_pairs)
+                }
+                completed = 0
+                for future in as_completed(future_to_index):
+                    index = future_to_index[future]
+                    final_results[index] = future.result()
+                    completed += 1
+                    final_best = final_results[index]
+                    _notify_progress(
+                        progress_callback,
+                        "final_de",
+                        completed,
+                        len(final_pairs),
+                        {
+                            "pair": final_pairs[index],
+                            "best_score": _result_score(final_best),
+                            "best_w_pm": (
+                                (final_best.best_feasible or final_best.best_evaluation)
+                                .point.metrics.get("W_pm_plus20_m3")
+                            ),
+                        },
+                    )
 
         return PairwiseOptimizationResult(
             config=config,
             screening=screening,
             candidate_pairs=pairs,
-            fast_results=fast_results,
-            final_results=final_results,
+            fast_results=[item for item in fast_results if item is not None],
+            final_results=[item for item in final_results if item is not None],
             cache_size=len(shared_cache),
             execution_time_s=time.perf_counter() - started,
         )
@@ -1766,16 +1872,20 @@ def _save_mixture_progression(
     graphs_dir: Path,
     tables_dir: Path,
     other_dir: Path,
+    progress_callback: ProgressCallback | None = None,
 ) -> None:
     """Сохранить карты, таблицу динамики и сводку лучшей смеси."""
+    _notify_progress(progress_callback, "saving", 0, 1, {})
     _write_csv(tables_dir / "mixture_progression.csv", progression.table_rows())
     _write_json(other_dir / "best_two_component_solution.json", progression.summary())
     _save_mixture_progression_graphs(graphs_dir, progression)
+    _notify_progress(progress_callback, "saving", 1, 1, {})
 
 
 def save_inverse_optimization(
     result: InverseOptimizationResult,
     output_root: Path = DEFAULT_INVERSE_RESULTS_ROOT,
+    progress_callback: ProgressCallback | None = None,
 ) -> Path:
     """Сохранить таблицы, историю, графики и полные слои лучшего решения."""
     tables_dir = output_root / "Tables"
@@ -1858,9 +1968,19 @@ def save_inverse_optimization(
     _save_optimizer_graphs(graphs_dir, result)
     two_component = _best_two_component_example(result)
     if two_component is not None:
-        progression = build_mixture_progression(result)
-        _save_mixture_progression(progression, graphs_dir, tables_dir, other_dir)
+        progression = build_mixture_progression(
+            result,
+            progress_callback=progress_callback,
+        )
+        _save_mixture_progression(
+            progression,
+            graphs_dir,
+            tables_dir,
+            other_dir,
+            progress_callback=progress_callback,
+        )
     else:
+        _notify_progress(progress_callback, "saving", 0, 1, {})
         _write_json(
             other_dir / "best_two_component_solution.json",
             {
@@ -1868,12 +1988,14 @@ def save_inverse_optimization(
                 "reason": "Расчётная двухкомпонентная точка с двумя положительными долями не найдена",
             },
         )
+        _notify_progress(progress_callback, "saving", 1, 1, {})
     return output_root
 
 
 def save_pairwise_optimization(
     result: PairwiseOptimizationResult,
     output_root: Path = DEFAULT_INVERSE_RESULTS_ROOT,
+    progress_callback: ProgressCallback | None = None,
 ) -> Path:
     """Сохранить пакетные screening-, fast- и final-таблицы."""
     tables_dir = output_root / "Tables"
@@ -1898,9 +2020,19 @@ def save_pairwise_optimization(
     _write_json(other_dir / "pairwise_summary.json", result.summary())
     two_component_result = result.best_two_component_result
     if two_component_result is not None:
-        progression = build_mixture_progression(two_component_result)
-        _save_mixture_progression(progression, graphs_dir, tables_dir, other_dir)
+        progression = build_mixture_progression(
+            two_component_result,
+            progress_callback=progress_callback,
+        )
+        _save_mixture_progression(
+            progression,
+            graphs_dir,
+            tables_dir,
+            other_dir,
+            progress_callback=progress_callback,
+        )
     else:
+        _notify_progress(progress_callback, "saving", 0, 1, {})
         _write_json(
             other_dir / "best_two_component_solution.json",
             {
@@ -1908,6 +2040,7 @@ def save_pairwise_optimization(
                 "reason": "В финальных результатах нет расчётной двухкомпонентной точки",
             },
         )
+        _notify_progress(progress_callback, "saving", 1, 1, {})
     _write_json(
         other_dir / "pairwise_run_metadata.json",
         {
