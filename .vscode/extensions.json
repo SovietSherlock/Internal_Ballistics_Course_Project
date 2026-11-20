@@ -1,7 +1,6 @@
 {
   "recommendations": [
     "shd101wyy.markdown-preview-enhanced",
-    "janisdd.vscode-edit-csv",
-    "grapecity.gc-excelviewer"
+    "janisdd.vscode-edit-csv"
   ]
 }

@@ -4,6 +4,6 @@
   "markdown-preview-enhanced.codeBlockTheme": "github-dark.css",
   "markdown-preview-enhanced.mermaidTheme": "dark",
   "workbench.editorAssociations": {
-    "*.csv": "gc-excelviewer-csv-editor"
+    "*.csv": "workbench.editors.textFileEditor"
   }
 }
