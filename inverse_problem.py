@@ -54,12 +54,17 @@ TARGET_TOLERANCE_M_S = 1e-6
 
 METRIC_SCALES = {
     "p_max_plus20_mpa": 350.0,
+    "p_m_max_minus50_mpa": 350.0,
+    "p_m_max_plus20_mpa": 350.0,
+    "p_m_max_plus50_mpa": 350.0,
     "p_muzzle_plus50_mpa": 100.0,
     "l_m_plus20_m": 7.62,
     "eta_e_plus20": 0.6,
 }
 METRIC_KEYS = (
     "p_max_plus20_mpa",
+    "p_m_max_minus50_mpa",
+    "p_m_max_plus50_mpa",
     "p_muzzle_plus50_mpa",
     "l_m_plus20_m",
     "eta_e_plus20",
@@ -76,9 +81,9 @@ class MixtureSensitivityExperiment:
     """Фиксированная проектная точка для анализа состава смеси.
 
     Ключевые фиксированные параметры эксперимента явно представлены полями
-    ``delta_kg_m3``, ``charge_ratio`` и температурами ``normal_temperature_k``
-    и ``hot_temperature_k``. При изменении массовых долей общая масса заряда и
-    объём каморы не меняются. Параметры ``B`` и ``eta_rm`` из приближённой
+    ``delta_kg_m3``, ``charge_ratio`` и температурами ``cold_temperature_k``,
+    ``normal_temperature_k`` и ``hot_temperature_k``. При изменении массовых
+    долей общая масса заряда и объём каморы не меняются. Параметры ``B`` и ``eta_rm`` из приближённой
     методики не передаются в точный ``pyballistics``-расчёт: полнота сгорания
     определяется по полученным расчётным слоям.
     """
@@ -91,6 +96,7 @@ class MixtureSensitivityExperiment:
     p_ign_0: float = 5e6
     delta_kg_m3: float = 800.0
     charge_ratio: float = 0.20
+    cold_temperature_k: float = 223.15
     normal_temperature_k: float = 293.15
     hot_temperature_k: float = 323.15
     target_velocity_m_s: float = 700.0
@@ -148,6 +154,7 @@ class MixtureSensitivityExperiment:
             "omega_kg": self.total_charge_kg,
             "total_charge_kg": self.total_charge_kg,
             "W_0_m3": self.W_0_m3,
+            "T_minus50_K": self.cold_temperature_k,
             "T0_normal_K": self.normal_temperature_k,
             "T0_hot_K": self.hot_temperature_k,
             "q_kg": self.q,
@@ -171,6 +178,7 @@ class MixtureSensitivityExperiment:
             "p_ign_0": self.p_ign_0,
             "delta_kg_m3": self.delta_kg_m3,
             "charge_ratio": self.charge_ratio,
+            "cold_temperature_k": self.cold_temperature_k,
             "normal_temperature_k": self.normal_temperature_k,
             "hot_temperature_k": self.hot_temperature_k,
             "target_velocity_m_s": self.target_velocity_m_s,
@@ -242,12 +250,24 @@ class MixturePoint:
             "target_reached_plus20": self.constraint_flags.get("target_plus20", False),
             "target_reached_plus50": self.constraint_flags.get("target_plus50", False),
             "pressure_limit_passed": self.constraint_flags.get("pressure", False),
+            "pressure_minus50_limit_passed": self.constraint_flags.get(
+                "pressure_minus50", False
+            ),
+            "pressure_plus20_limit_passed": self.constraint_flags.get(
+                "pressure_plus20", False
+            ),
+            "pressure_plus50_limit_passed": self.constraint_flags.get(
+                "pressure_plus50", False
+            ),
             "muzzle_pressure_hot_limit_passed": self.constraint_flags.get(
                 "muzzle_pressure_hot", False
             ),
             "length_limit_passed": self.constraint_flags.get("length", False),
             "burn_position_limit_passed": self.constraint_flags.get("burn_position", False),
             "pressure_margin_mpa": self.margins.get("pressure_mpa"),
+            "pressure_margin_minus50_mpa": self.margins.get("pressure_minus50_mpa"),
+            "pressure_margin_plus20_mpa": self.margins.get("pressure_plus20_mpa"),
+            "pressure_margin_plus50_mpa": self.margins.get("pressure_plus50_mpa"),
             "muzzle_pressure_hot_margin_mpa": self.margins.get("muzzle_pressure_hot_mpa"),
             "length_margin_m": self.margins.get("length_m"),
             "burn_position_margin": self.margins.get("burn_position"),
@@ -366,8 +386,13 @@ def build_mixture_input(
         raise SensitivityInputError("Массовые доли должны находиться в [0, 1]")
     if not math.isclose(sum(alpha), 1.0, rel_tol=0, abs_tol=1e-9):
         raise SensitivityInputError("Сумма массовых долей должна быть равна 1")
-    if not math.isclose(temperature_k, experiment.normal_temperature_k) and not math.isclose(
-        temperature_k, experiment.hot_temperature_k
+    if not any(
+        math.isclose(temperature_k, candidate)
+        for candidate in (
+            experiment.cold_temperature_k,
+            experiment.normal_temperature_k,
+            experiment.hot_temperature_k,
+        )
     ):
         raise SensitivityInputError("Температура не входит в набор эксперимента")
 
@@ -440,14 +465,17 @@ def evaluate_composition(
     component_names: Sequence[str],
     fractions: Sequence[float],
 ) -> MixturePoint:
-    """Рассчитать состав при нормальной и горячей температуре."""
+    """Рассчитать состав при холодной, нормальной и горячей температурах."""
     names = tuple(component_names)
     alpha = tuple(float(value) for value in fractions)
+    cold_case, _ = _run_case(experiment, names, alpha, experiment.cold_temperature_k)
     normal_case, _ = _run_case(experiment, names, alpha, experiment.normal_temperature_k)
     hot_case, _ = _run_case(experiment, names, alpha, experiment.hot_temperature_k)
+    cold_summary = cold_case["summary"]
     normal_summary = normal_case["summary"]
     hot_summary = hot_case["summary"]
 
+    cold_length = cold_case["final_position_m"]
     normal_length = normal_case["final_position_m"]
     hot_length = hot_case["final_position_m"]
     length = normal_length if normal_case["target_reached"] else None
@@ -458,27 +486,40 @@ def evaluate_composition(
         if length is not None
         else None
     )
+    pressure_values = {
+        "minus50": cold_summary.get("max_mean_pressure_mpa"),
+        "plus20": normal_summary.get("max_mean_pressure_mpa"),
+        "plus50": hot_summary.get("max_mean_pressure_mpa"),
+    }
+    pressure_flags = {
+        stage: value is not None and value <= experiment.max_pressure_mpa
+        for stage, value in pressure_values.items()
+    }
     metrics: dict[str, float | None] = {
+        "v_mz_minus50_m_s": cold_case["final_velocity_m_s"],
         "p_max_plus20_mpa": normal_summary.get("max_mean_pressure_mpa"),
         "p_muzzle_plus50_mpa": hot_summary.get("muzzle_mean_pressure_mpa")
         if hot_case["target_reached"]
         else None,
+        "l_m_minus50_m": cold_length,
         "v_mz_plus20_m_s": normal_case["final_velocity_m_s"],
         "v_mz_plus50_m_s": hot_case["final_velocity_m_s"],
         "l_m_plus20_m": normal_length,
         "l_m_plus50_m": hot_length,
+        "p_m_max_minus50_mpa": pressure_values["minus50"],
         "p_m_max_plus20_mpa": normal_summary.get("max_mean_pressure_mpa"),
         "p_m_max_plus50_mpa": hot_summary.get("max_mean_pressure_mpa"),
         "eta_e_plus20": eta,
         "W_pm_plus20_m3": W_pm,
     }
     flags = {
+        "target_minus50": cold_case["target_reached"],
         "target_plus20": normal_case["target_reached"],
         "target_plus50": hot_case["target_reached"],
-        "pressure": (
-            metrics["p_max_plus20_mpa"] is not None
-            and metrics["p_max_plus20_mpa"] <= experiment.max_pressure_mpa
-        ),
+        "pressure": all(pressure_flags.values()),
+        "pressure_minus50": pressure_flags["minus50"],
+        "pressure_plus20": pressure_flags["plus20"],
+        "pressure_plus50": pressure_flags["plus50"],
         "muzzle_pressure_hot": (
             metrics["p_muzzle_plus50_mpa"] is not None
             and metrics["p_muzzle_plus50_mpa"] <= experiment.max_muzzle_pressure_hot_mpa
@@ -488,8 +529,27 @@ def evaluate_composition(
     }
     margins = {
         "pressure_mpa": (
-            experiment.max_pressure_mpa - metrics["p_max_plus20_mpa"]
-            if metrics["p_max_plus20_mpa"] is not None
+            min(
+                experiment.max_pressure_mpa - value
+                for value in pressure_values.values()
+                if value is not None
+            )
+            if all(value is not None for value in pressure_values.values())
+            else None
+        ),
+        "pressure_minus50_mpa": (
+            experiment.max_pressure_mpa - pressure_values["minus50"]
+            if pressure_values["minus50"] is not None
+            else None
+        ),
+        "pressure_plus20_mpa": (
+            experiment.max_pressure_mpa - pressure_values["plus20"]
+            if pressure_values["plus20"] is not None
+            else None
+        ),
+        "pressure_plus50_mpa": (
+            experiment.max_pressure_mpa - pressure_values["plus50"]
+            if pressure_values["plus50"] is not None
             else None
         ),
         "muzzle_pressure_hot_mpa": (
@@ -504,16 +564,29 @@ def evaluate_composition(
             experiment.max_burn_position_ratio - eta if eta is not None else None
         ),
     }
-    diagnostics = [*normal_case["diagnostics"], *hot_case["diagnostics"]]
+    diagnostics = [
+        *cold_case["diagnostics"],
+        *normal_case["diagnostics"],
+        *hot_case["diagnostics"],
+    ]
     if not normal_case["target_reached"]:
         diagnostics.append("Нормальная температура: целевая скорость не достигнута в стволе")
     if not hot_case["target_reached"]:
         diagnostics.append("Горячий режим: целевая скорость не достигнута в стволе")
     if eta is None:
         diagnostics.append("Полное сгорание к моменту достижения цели не определено")
-    feasible = all(flags.values())
+    # Для W_pm достижение целевой скорости по-прежнему требуется в нормальном
+    # и горячем режимах. Холодный расчёт добавлен для трёхтемпературной
+    # проверки давления, но отдельным ограничением по длине W_pm не является.
+    feasible = all(
+        value for name, value in flags.items() if name != "target_minus50"
+    )
     status = "feasible" if feasible else "infeasible"
-    if normal_case["status"] != "success" or hot_case["status"] != "success":
+    if (
+        cold_case["status"] != "success"
+        or normal_case["status"] != "success"
+        or hot_case["status"] != "success"
+    ):
         status = "calculation_error"
     masses = tuple(experiment.total_charge_kg * value for value in alpha)
     return MixturePoint(
@@ -597,6 +670,8 @@ def determine_thresholds(
     thresholds: list[dict[str, Any]] = []
     critical_flag = {
         "p_max_plus20_mpa": "pressure",
+        "p_m_max_minus50_mpa": "pressure",
+        "p_m_max_plus50_mpa": "pressure",
         "p_muzzle_plus50_mpa": "muzzle_pressure_hot",
         "l_m_plus20_m": "length",
         "eta_e_plus20": "burn_position",
@@ -816,6 +891,12 @@ def verify_best_point(
         label=f"{study.experiment.label}:high_accuracy",
     )
     fractions = study.best_point.fractions
+    cold_case, _ = _run_case(
+        accurate_experiment,
+        study.component_names,
+        fractions,
+        accurate_experiment.cold_temperature_k,
+    )
     normal_case, _ = _run_case(
         accurate_experiment,
         study.component_names,
@@ -833,6 +914,7 @@ def verify_best_point(
         "fractions": list(fractions),
         "masses_kg": [accurate_experiment.total_charge_kg * value for value in fractions],
         "fixed_parameters": accurate_experiment.fixed_parameters,
+        "minus50": cold_case,
         "normal": normal_case,
         "hot": hot_case,
     }
@@ -907,7 +989,9 @@ def _save_sensitivity_graphs(
     with plt.rc_context({"font.family": "Times New Roman", "font.size": 10}):
         figure, axes = plt.subplots(2, 3, figsize=(14, 8))
         plots = (
-            ("p_max_plus20_mpa", "Максимальное давление, МПа", 350.0),
+            ("p_m_max_minus50_mpa", "Максимальное давление, −50 °C, МПа", 350.0),
+            ("p_m_max_plus20_mpa", "Максимальное давление, +20 °C, МПа", 350.0),
+            ("p_m_max_plus50_mpa", "Максимальное давление, +50 °C, МПа", 350.0),
             ("p_muzzle_plus50_mpa", "Дульное давление при +50 °C, МПа", 100.0),
             ("l_m_plus20_m", "Длина ведущей части, м", 7.62),
             ("eta_e_plus20", "Положение полного сгорания", 0.6),
@@ -922,27 +1006,41 @@ def _save_sensitivity_graphs(
             axis.set_xlabel("Доля исследуемого компонента, %")
             axis.set_ylabel(label)
             axis.grid(True, linestyle=":")
-        axes.flat[-1].axis("off")
         figure.suptitle("Чувствительность решения к составу смеси")
         figure.tight_layout()
         figure.savefig(graphs_dir / "parameter_vs_fraction.png", dpi=160)
         plt.close(figure)
 
         figure, axis = plt.subplots(figsize=(8, 5.5))
-        pressure = np.asarray(
-            [
-                np.nan if point.metrics.get("p_max_plus20_mpa") is None else point.metrics["p_max_plus20_mpa"]
-                for point in study.points
-            ],
-            dtype=float,
+        pressure_metrics = (
+            ("p_m_max_minus50_mpa", "p_max,−50 °C"),
+            ("p_m_max_plus20_mpa", "p_max,+20 °C"),
+            ("p_m_max_plus50_mpa", "p_max,+50 °C"),
         )
         feasible = np.asarray([point.feasible for point in study.points])
-        axis.plot(alpha, pressure, "o-", color="#2f5393", label="p_max,+20 °C")
+        pressure_by_stage: dict[str, np.ndarray] = {}
+        for index, (metric, label) in enumerate(pressure_metrics):
+            pressure = np.asarray(
+                [
+                    np.nan if point.metrics.get(metric) is None else point.metrics[metric]
+                    for point in study.points
+                ],
+                dtype=float,
+            )
+            pressure_by_stage[metric] = pressure
+            axis.plot(alpha, pressure, "o-", linewidth=1.2, markersize=3, label=label)
         axis.axhline(study.experiment.max_pressure_mpa, color="#c23b3b", linestyle="--", label="Ограничение")
         if np.any(feasible):
-            axis.scatter(alpha[feasible], pressure[feasible], color="#18a95c", label="Допустимые точки")
+            normal_pressure = pressure_by_stage["p_m_max_plus20_mpa"]
+            axis.scatter(
+                alpha[feasible],
+                normal_pressure[feasible],
+                color="#18a95c",
+                label="Допустимые точки",
+                zorder=4,
+            )
         axis.set_xlabel("Доля исследуемого компонента, %")
-        axis.set_ylabel("Максимальное давление, МПа")
+        axis.set_ylabel("Максимальное среднебаллистическое давление, МПа")
         axis.grid(True, linestyle=":")
         axis.legend()
         figure.tight_layout()

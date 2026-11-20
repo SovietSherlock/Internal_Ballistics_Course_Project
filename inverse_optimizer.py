@@ -66,7 +66,7 @@ ALPHA_MIN = 0.0
 ALPHA_MAX = 1.0
 ALPHA_FINAL_STEP = 0.002
 
-TEMPERATURES_K = (293.15, 323.15)
+TEMPERATURES_K = (223.15, 293.15, 323.15)
 DEFAULT_WORKERS = 16
 DEFAULT_RANDOM_SEED = 17
 DEFAULT_DE_POPULATION = 16
@@ -193,7 +193,9 @@ class InverseSearchConfig:
         if not math.isfinite(self.screening_dt_s) or self.screening_dt_s <= 0:
             raise SensitivityInputError("screening_dt_s должен быть положительным числом")
         if self.temperatures_k != TEMPERATURES_K:
-            raise SensitivityInputError("Обратная задача должна использовать два режима T0")
+            raise SensitivityInputError(
+                "Обратная задача должна использовать режимы −50, +20 и +50 °C"
+            )
         _ = self.delta_values
         _ = self.charge_ratio_values
 
@@ -284,8 +286,9 @@ def _evaluate_inverse_job(job: InverseJob) -> MixturePoint:
         dt_s=job.dt_s,
         integration_method=job.integration_method,
         steps_max=job.steps_max,
-        normal_temperature_k=TEMPERATURES_K[0],
-        hot_temperature_k=TEMPERATURES_K[1],
+        cold_temperature_k=TEMPERATURES_K[0],
+        normal_temperature_k=TEMPERATURES_K[1],
+        hot_temperature_k=TEMPERATURES_K[2],
         target_velocity_m_s=TARGET_VELOCITY_M_S,
         max_barrel_length_m=MAX_BARREL_LENGTH_M,
         max_pressure_mpa=MAX_PRESSURE_MPA,
@@ -631,7 +634,9 @@ def _score_point(point: MixturePoint) -> tuple[float, float]:
     violations: list[float] = []
     metrics = point.metrics
     limits = (
-        (metrics.get("p_max_plus20_mpa"), MAX_PRESSURE_MPA),
+        (metrics.get("p_m_max_minus50_mpa"), MAX_PRESSURE_MPA),
+        (metrics.get("p_m_max_plus20_mpa"), MAX_PRESSURE_MPA),
+        (metrics.get("p_m_max_plus50_mpa"), MAX_PRESSURE_MPA),
         (metrics.get("p_muzzle_plus50_mpa"), MAX_HOT_MUZZLE_PRESSURE_MPA),
         (metrics.get("l_m_plus20_m"), MAX_BARREL_LENGTH_M),
         (metrics.get("eta_e_plus20"), MAX_BURN_POSITION_RATIO),
@@ -3304,10 +3309,14 @@ def _write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
 _FINAL_SUMMARY_PRESSURE_FIELDS = frozenset(
     {
         "p_max_plus20_mpa",
+        "p_m_max_minus50_mpa",
         "p_muzzle_plus50_mpa",
         "p_m_max_plus20_mpa",
         "p_m_max_plus50_mpa",
         "pressure_margin_mpa",
+        "pressure_margin_minus50_mpa",
+        "pressure_margin_plus20_mpa",
+        "pressure_margin_plus50_mpa",
         "muzzle_pressure_hot_margin_mpa",
     }
 )
@@ -3382,10 +3391,13 @@ def format_final_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
                 composition,
                 f"{float(row['Delta_kg_m3']):.2f}",
                 f"{float(row['omega_over_q']):.2f}",
+                number(row, "v_mz_minus50_m_s", ".2f"),
                 number(row, "v_mz_plus20_m_s", ".2f"),
                 number(row, "v_mz_plus50_m_s", ".2f"),
+                number(row, "l_m_minus50_m", ".2f"),
                 number(row, "l_m_plus20_m", ".2f"),
                 number(row, "l_m_plus50_m", ".2f"),
+                number(row, "p_m_max_minus50_mpa", ".3f"),
                 number(row, "p_m_max_plus20_mpa", ".3f"),
                 number(row, "p_m_max_plus50_mpa", ".3f"),
                 number(row, "eta_e_plus20", ".2f"),
@@ -3399,10 +3411,13 @@ def format_final_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
         "Состав, массовые %",
         "Delta",
         "omega/q",
+        "v_mz −50, м/с",
         "v_mz +20, м/с",
         "v_mz +50, м/с",
+        "l_m −50, м",
         "l_m +20, м",
         "l_m +50, м",
+        "p_m_max −50, МПа",
         "p_m_max +20, МПа",
         "p_m_max +50, МПа",
         "eta_e +20",
@@ -3958,6 +3973,11 @@ def save_inverse_optimization(
         steps_max=result.config.steps_max,
         label="inverse_best",
     )
+    temperature_labels = {
+        result.config.temperatures_k[0]: "minus50",
+        result.config.temperatures_k[1]: "normal",
+        result.config.temperatures_k[2]: "hot",
+    }
     for temperature in result.config.temperatures_k:
         data = build_mixture_input(
             experiment,
@@ -3966,7 +3986,7 @@ def save_inverse_optimization(
             temperature,
         )
         direct_result = run_direct_problem(data)
-        temperature_label = "normal" if temperature == result.config.temperatures_k[0] else "hot"
+        temperature_label = temperature_labels[temperature]
         _write_json_gzip(
             other_dir / f"best_layers_{temperature_label}.json.gz",
             direct_result.to_dict(include_layers=True),
@@ -4153,10 +4173,15 @@ def save_triplet_optimization(
         steps_max=result.config.steps_max,
         label="inverse_triplet_best",
     )
+    temperature_labels = {
+        result.config.temperatures_k[0]: "minus50",
+        result.config.temperatures_k[1]: "normal",
+        result.config.temperatures_k[2]: "hot",
+    }
     for temperature in result.config.temperatures_k:
         data = build_mixture_input(experiment, names, best_point.fractions, temperature)
         direct_result = run_direct_problem(data)
-        temperature_label = "normal" if temperature == result.config.temperatures_k[0] else "hot"
+        temperature_label = temperature_labels[temperature]
         _write_json_gzip(
             other_dir / f"triplet_best_layers_{temperature_label}.json.gz",
             direct_result.to_dict(include_layers=True),

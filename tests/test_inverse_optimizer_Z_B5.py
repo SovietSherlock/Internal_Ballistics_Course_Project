@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from inverse_optimizer import InverseSearchConfig
 from inverse_optimizer_Z_B5 import (
     ZB5Job,
+    _evaluate_zb5_job,
     format_zb5_summary_table,
     run_all_zb5_compositions,
     save_zb5_batch,
@@ -90,6 +92,84 @@ class ZB5OptimizerTests(unittest.TestCase):
         table = format_zb5_summary_table(rows)
         self.assertIn("l_m −50, м", table)
         self.assertIn("Z_B5", table)
+
+    def test_pressure_limit_is_checked_at_all_zb5_temperatures(self) -> None:
+        config = InverseSearchConfig(workers=1, population_size=4, generations=1)
+        job = ZB5Job(
+            component_names=("A", "B"),
+            fractions=(0.5, 0.5),
+            delta_kg_m3=500.0,
+            charge_ratio=0.25,
+            n_cells=4,
+            cfl=0.9,
+            dt_s=1e-6,
+            integration_method="rk4",
+            steps_max=100,
+        )
+
+        def fake_run_case(experiment, component_names, fractions, temperature_k):
+            pressure = 360.0 if math.isclose(temperature_k, 223.15) else 200.0
+            case = {
+                "status": "success",
+                "stop_reason": "v_p",
+                "target_reached": True,
+                "final_velocity_m_s": 700.0,
+                "final_position_m": 4.0,
+                "summary": {
+                    "max_mean_pressure_mpa": pressure,
+                    "muzzle_mean_pressure_mpa": 50.0,
+                    "position_at_full_burn_projectile_m": 1.0,
+                },
+                "diagnostics": [],
+            }
+            return case, None
+
+        with patch("inverse_optimizer_Z_B5._run_case", side_effect=fake_run_case):
+            point = _evaluate_zb5_job(job)
+
+        self.assertFalse(point.feasible)
+        self.assertFalse(point.constraint_flags["pressure"])
+        self.assertFalse(point.constraint_flags["pressure_minus50"])
+        self.assertTrue(point.constraint_flags["pressure_plus20"])
+        self.assertTrue(point.constraint_flags["pressure_plus50"])
+        self.assertEqual(point.metrics["p_m_max_minus50_mpa"], 360.0)
+        self.assertEqual(point.margins["pressure_minus50_mpa"], -10.0)
+
+    def test_zb5_is_undefined_when_target_speed_is_not_reached(self) -> None:
+        job = ZB5Job(
+            component_names=("A", "B"),
+            fractions=(0.5, 0.5),
+            delta_kg_m3=500.0,
+            charge_ratio=0.25,
+            n_cells=4,
+            cfl=0.9,
+            dt_s=1e-6,
+            integration_method="rk4",
+            steps_max=100,
+        )
+
+        def fake_run_case(experiment, component_names, fractions, temperature_k):
+            case = {
+                "status": "success",
+                "stop_reason": "x_p",
+                "target_reached": False,
+                "final_velocity_m_s": 650.0,
+                "final_position_m": 7.62,
+                "summary": {
+                    "max_mean_pressure_mpa": 200.0,
+                    "muzzle_mean_pressure_mpa": 50.0,
+                    "position_at_full_burn_projectile_m": 1.0,
+                },
+                "diagnostics": [],
+            }
+            return case, None
+
+        with patch("inverse_optimizer_Z_B5._run_case", side_effect=fake_run_case):
+            point = _evaluate_zb5_job(job)
+
+        self.assertIsNone(point.metrics["Z_B5"])
+        self.assertIsNone(point.metrics["abs_Z_B5"])
+        self.assertFalse(point.constraint_flags["z_b5_defined"])
 
     def test_zb5_save_creates_separate_summary_and_log(self) -> None:
         config = InverseSearchConfig(workers=1, population_size=4, generations=1)

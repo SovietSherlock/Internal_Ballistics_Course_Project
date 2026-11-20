@@ -35,6 +35,7 @@ def synthetic_point(alpha: float, W_pm: float, feasible: bool = True) -> Mixture
         fractions=(alpha, 1.0 - alpha),
         masses_kg=(alpha, 1.0 - alpha),
         metrics={
+            "p_m_max_minus50_mpa": 190.0,
             "p_max_plus20_mpa": 200.0,
             "p_muzzle_plus50_mpa": 50.0,
             "v_mz_plus20_m_s": 700.0,
@@ -48,6 +49,9 @@ def synthetic_point(alpha: float, W_pm: float, feasible: bool = True) -> Mixture
         },
         margins={
             "pressure_mpa": 150.0,
+            "pressure_minus50_mpa": 160.0,
+            "pressure_plus20_mpa": 150.0,
+            "pressure_plus50_mpa": 140.0,
             "muzzle_pressure_hot_mpa": 50.0,
             "length_m": 4.62,
             "burn_position": 0.3,
@@ -56,6 +60,9 @@ def synthetic_point(alpha: float, W_pm: float, feasible: bool = True) -> Mixture
             "target_plus20": feasible,
             "target_plus50": feasible,
             "pressure": feasible,
+            "pressure_minus50": feasible,
+            "pressure_plus20": feasible,
+            "pressure_plus50": feasible,
             "muzzle_pressure_hot": feasible,
             "length": feasible,
             "burn_position": feasible,
@@ -76,6 +83,7 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertEqual(config.charge_ratio_values[0], 0.15)
         self.assertEqual(config.charge_ratio_values[-1], 0.50)
         self.assertEqual(len(config.charge_ratio_values), 15)
+        self.assertEqual(config.temperatures_k, (223.15, 293.15, 323.15))
         config.validate()
 
     def test_discrete_vector_decoding_and_alpha_rounding(self) -> None:
@@ -354,6 +362,8 @@ class InverseOptimizerTests(unittest.TestCase):
             [
                 {
                     "p_max_plus20_mpa": 123.45678,
+                    "p_m_max_minus50_mpa": 321.98765,
+                    "pressure_margin_plus50_mpa": -1.23456,
                     "W_pm_plus20_m3": 0.123456789,
                     "v_mz_plus20_m_s": 700.1234,
                     "mass_percentages": [37.654, 62.346],
@@ -362,6 +372,8 @@ class InverseOptimizerTests(unittest.TestCase):
             ]
         )
         self.assertEqual(rows[0]["p_max_plus20_mpa"], "123.457")
+        self.assertEqual(rows[0]["p_m_max_minus50_mpa"], "321.988")
+        self.assertEqual(rows[0]["pressure_margin_plus50_mpa"], "-1.235")
         self.assertEqual(rows[0]["W_pm_plus20_m3"], "0.123457")
         self.assertEqual(rows[0]["v_mz_plus20_m_s"], "700.12")
         self.assertEqual(rows[0]["mass_percentages"], "[37.65, 62.35]")

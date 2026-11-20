@@ -44,6 +44,7 @@ from inverse_optimizer import (
     FAST_ALPHA_STEP,
     InverseEvaluation,
     InverseSearchConfig,
+    MAX_PRESSURE_MPA,
     ProgressCallback,
     _decode_triplet_vector,
     _decode_vector,
@@ -132,9 +133,15 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
     l_minus50 = lengths["minus50"]
     l_plus20 = lengths["plus20"]
     l_plus50 = lengths["plus50"]
+    all_targets_reached = all(
+        cases[stage]["target_reached"] for stage in ZB5_STAGE_NAMES
+    )
     z_b5 = (
         (l_minus50 - l_plus50) / l_plus20
-        if l_minus50 is not None and l_plus20 not in (None, 0) and l_plus50 is not None
+        if all_targets_reached
+        and l_minus50 is not None
+        and l_plus20 not in (None, 0)
+        and l_plus50 is not None
         else None
     )
     burn_position = summaries["plus20"].get("position_at_full_burn_projectile_m")
@@ -162,7 +169,23 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         "target_minus50": bool(cases["minus50"]["target_reached"]),
         "target_plus20": bool(cases["plus20"]["target_reached"]),
         "target_plus50": bool(cases["plus50"]["target_reached"]),
-        "pressure": p_m_max["plus20"] is not None and p_m_max["plus20"] <= base.max_pressure_mpa,
+        "pressure": all(
+            p_m_max[stage] is not None
+            and p_m_max[stage] <= base.max_pressure_mpa
+            for stage in ZB5_STAGE_NAMES
+        ),
+        "pressure_minus50": (
+            p_m_max["minus50"] is not None
+            and p_m_max["minus50"] <= base.max_pressure_mpa
+        ),
+        "pressure_plus20": (
+            p_m_max["plus20"] is not None
+            and p_m_max["plus20"] <= base.max_pressure_mpa
+        ),
+        "pressure_plus50": (
+            p_m_max["plus50"] is not None
+            and p_m_max["plus50"] <= base.max_pressure_mpa
+        ),
         "muzzle_pressure_hot": (
             p_muzzle_plus50 is not None
             and p_muzzle_plus50 <= base.max_muzzle_pressure_hot_mpa
@@ -203,8 +226,27 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
     }
     margins = {
         "pressure_mpa": (
+            min(
+                base.max_pressure_mpa - p_m_max[stage]
+                for stage in ZB5_STAGE_NAMES
+                if p_m_max[stage] is not None
+            )
+            if all(p_m_max[stage] is not None for stage in ZB5_STAGE_NAMES)
+            else None
+        ),
+        "pressure_minus50_mpa": (
+            base.max_pressure_mpa - p_m_max["minus50"]
+            if p_m_max["minus50"] is not None
+            else None
+        ),
+        "pressure_plus20_mpa": (
             base.max_pressure_mpa - p_m_max["plus20"]
             if p_m_max["plus20"] is not None
+            else None
+        ),
+        "pressure_plus50_mpa": (
+            base.max_pressure_mpa - p_m_max["plus50"]
+            if p_m_max["plus50"] is not None
             else None
         ),
         "muzzle_pressure_hot_mpa": (
@@ -235,10 +277,16 @@ def _score_zb5_point(point: MixturePoint) -> tuple[float, float]:
     """Рассчитать штрафную функцию для температурной независимости."""
     violations: list[float] = []
     metrics = point.metrics
-    if metrics.get("p_m_max_plus20_mpa") is None:
-        violations.append(1.0)
-    else:
-        violations.append(max(0.0, float(metrics["p_m_max_plus20_mpa"]) / 350.0 - 1.0))
+    for name in (
+        "p_m_max_minus50_mpa",
+        "p_m_max_plus20_mpa",
+        "p_m_max_plus50_mpa",
+    ):
+        value = metrics.get(name)
+        if value is None:
+            violations.append(1.0)
+        else:
+            violations.append(max(0.0, float(value) / MAX_PRESSURE_MPA - 1.0))
     if metrics.get("p_muzzle_plus50_mpa") is None:
         violations.append(1.0)
     else:
@@ -1094,6 +1142,9 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
             [
                 labels.get(str(row.get("summary_category")), str(row.get("summary_category"))),
                 composition,
+                _format_zb5_number(row.get("p_m_max_minus50_mpa"), ".3f"),
+                _format_zb5_number(row.get("p_m_max_plus20_mpa"), ".3f"),
+                _format_zb5_number(row.get("p_m_max_plus50_mpa"), ".3f"),
                 _format_zb5_number(row.get("l_m_minus50_m"), ".3f"),
                 _format_zb5_number(row.get("l_m_plus20_m"), ".3f"),
                 _format_zb5_number(row.get("l_m_plus50_m"), ".3f"),
@@ -1102,7 +1153,19 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
                 "да" if row.get("selected_feasible") else "нет",
             ]
         )
-    headers = ["Категория", "Состав, массовые %", "l_m −50, м", "l_m +20, м", "l_m +50, м", "Z_B5", "|Z_B5|", "Допустимо"]
+    headers = [
+        "Категория",
+        "Состав, массовые %",
+        "p_m_max −50, МПа",
+        "p_m_max +20, МПа",
+        "p_m_max +50, МПа",
+        "l_m −50, м",
+        "l_m +20, м",
+        "l_m +50, м",
+        "Z_B5",
+        "|Z_B5|",
+        "Допустимо",
+    ]
     widths = [max(len(headers[i]), *(len(row[i]) for row in table)) for i in range(len(headers))]
     separator = "+-" + "-+-".join("-" * width for width in widths) + "-+"
     lines = ["Финальная сводная таблица Z_B5:", separator]
@@ -1202,7 +1265,14 @@ def _save_zb5_maps(
         row.get("criterion_abs_Z_B5")
         for row in all_rows
         if row.get("criterion_abs_Z_B5") is not None
+        and row.get("feasible") is True
     ]
+    if not values:
+        values = [
+            row.get("criterion_abs_Z_B5")
+            for row in all_rows
+            if row.get("criterion_abs_Z_B5") is not None
+        ]
     vmin, vmax = (min(values), max(values)) if values else (0.0, 1.0)
     if math.isclose(vmin, vmax):
         vmax = vmin + 1e-9
@@ -1210,15 +1280,30 @@ def _save_zb5_maps(
         category = {1: "single_component", 2: "two_component", 3: "three_component"}[count]
         figure, axis = plt.subplots(figsize=(9, 6))
         points = [row for row in rows if row.get("criterion_abs_Z_B5") is not None]
+        feasible_points = [row for row in points if row.get("feasible") is True]
+        infeasible_points = [row for row in points if row.get("feasible") is not True]
+        if infeasible_points:
+            axis.scatter(
+                [row["Delta_kg_m3"] for row in infeasible_points],
+                [row["omega_over_q"] for row in infeasible_points],
+                color="#bdbdbd",
+                edgecolors="#666666",
+                marker="s",
+                s=180,
+                alpha=0.65,
+                label="Недопустимые точки",
+            )
+        plotted_points = feasible_points or points
         artist = axis.scatter(
-            [row["Delta_kg_m3"] for row in points],
-            [row["omega_over_q"] for row in points],
-            c=[row["criterion_abs_Z_B5"] for row in points],
+            [row["Delta_kg_m3"] for row in plotted_points],
+            [row["omega_over_q"] for row in plotted_points],
+            c=[row["criterion_abs_Z_B5"] for row in plotted_points],
             cmap="viridis",
             vmin=vmin,
             vmax=vmax,
             marker="s",
             s=180,
+            label="Допустимые точки" if feasible_points else "Расчётные точки",
         )
         axis.scatter(
             [evaluation.delta_kg_m3],
@@ -1240,6 +1325,7 @@ def _save_zb5_maps(
         axis.set_ylabel(r"$\omega/q$")
         axis.grid(True, linestyle=":", alpha=0.5)
         figure.colorbar(artist, ax=axis, label=r"$|Z_{B5}|$")
+        axis.legend(loc="best")
         figure.tight_layout()
         figure.savefig(graphs_dir / f"best_{category}_Z_B5_map.png", dpi=180)
         plt.close(figure)
