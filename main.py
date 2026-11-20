@@ -15,6 +15,8 @@ class ConsoleProgressReporter:
 
     _STAGE_LABELS = {
         "screening": "Screening порохов",
+        "pair_screening": "Screening пар",
+        "triplet_screening": "Screening троек",
         "single_de": "Уточнение одиночных составов",
         "fast_de": "Fast DE по парам",
         "fast_pairs": "Fast DE по парам",
@@ -198,6 +200,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="сколько лучших чистых порохов оставить после screening",
     )
     parser.add_argument(
+        "--single-fast-limit",
+        type=int,
+        default=10,
+        help="сколько лучших чистых порохов уточнять быстрым DE",
+    )
+    parser.add_argument(
         "--fast-pair-limit",
         type=int,
         default=50,
@@ -212,8 +220,32 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fast-triplet-limit",
         type=int,
-        default=50,
-        help="максимальное число троек для сокращённого DE",
+        default=None,
+        help="максимальное число троек для сокращённого DE после screening",
+    )
+    parser.add_argument(
+        "--pair-screen-ranked-limit",
+        type=int,
+        default=40,
+        help="сколько лучших пар после screening направить в быстрый DE",
+    )
+    parser.add_argument(
+        "--pair-screen-random-limit",
+        type=int,
+        default=10,
+        help="сколько случайных пар добавить к ranked-кандидатам",
+    )
+    parser.add_argument(
+        "--triplet-screen-ranked-limit",
+        type=int,
+        default=80,
+        help="сколько лучших троек после screening направить в быстрый DE",
+    )
+    parser.add_argument(
+        "--triplet-screen-random-limit",
+        type=int,
+        default=20,
+        help="сколько случайных троек добавить к ranked-кандидатам",
     )
     parser.add_argument(
         "--final-triplet-limit",
@@ -270,16 +302,29 @@ def main(argv: list[str] | None = None) -> int:
                     "--all-compositions нельзя совмещать с --powder-c, --all-pairs или --pair-file"
                 )
             print("Сценарий: полный batch для 1-, 2- и 3-компонентных составов")
+            fast_triplet_limit = (
+                args.fast_triplet_limit
+                if args.fast_triplet_limit is not None
+                else args.triplet_screen_ranked_limit + args.triplet_screen_random_limit
+            )
             print(
                 f"Screening: top-{args.screen_top_n}; "
-                f"fast pairs={args.fast_pair_limit}; fast triplets={args.fast_triplet_limit}; "
+                f"fast singles={args.single_fast_limit}; "
+                f"fast pairs={args.fast_pair_limit}; fast triplets={fast_triplet_limit}; "
+                f"pair ranked/random={args.pair_screen_ranked_limit}/{args.pair_screen_random_limit}; "
+                f"triplet ranked/random={args.triplet_screen_ranked_limit}/{args.triplet_screen_random_limit}; "
                 f"final pairs={args.final_pair_limit}; final triplets={args.final_triplet_limit}"
             )
             batch = run_all_compositions_optimization(
                 config=config,
                 screen_top_n=args.screen_top_n,
+                single_fast_limit=args.single_fast_limit,
                 fast_pair_limit=args.fast_pair_limit,
-                fast_triplet_limit=args.fast_triplet_limit,
+                fast_triplet_limit=fast_triplet_limit,
+                pair_screen_ranked_limit=args.pair_screen_ranked_limit,
+                pair_screen_random_limit=args.pair_screen_random_limit,
+                triplet_screen_ranked_limit=args.triplet_screen_ranked_limit,
+                triplet_screen_random_limit=args.triplet_screen_random_limit,
                 final_pair_limit=args.final_pair_limit,
                 final_triplet_limit=args.final_triplet_limit,
                 progress_callback=progress,
@@ -291,6 +336,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(
                 f"Одиночные: {len(batch.single_results)}; "
+                f"screening пар/троек={len(batch.pair_screening_results)}/{len(batch.triplet_screening_results)}; "
                 f"пары fast/final={len(batch.fast_pair_results)}/{len(batch.final_pair_results)}; "
                 f"тройки fast/final={len(batch.fast_triplet_results)}/{len(batch.final_triplet_results)}; "
                 f"cache={batch.cache_size}"

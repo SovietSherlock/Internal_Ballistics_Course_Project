@@ -147,8 +147,13 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
   --all-compositions `
   --workers 16 `
   --screen-top-n 25 `
+  --single-fast-limit 10 `
   --fast-pair-limit 50 `
-  --fast-triplet-limit 50 `
+  --fast-triplet-limit 100 `
+  --pair-screen-ranked-limit 40 `
+  --pair-screen-random-limit 10 `
+  --triplet-screen-ranked-limit 80 `
+  --triplet-screen-random-limit 20 `
   --final-pair-limit 10 `
   --final-triplet-limit 10 `
   --verify-best
@@ -158,10 +163,12 @@ Fast DE по парам: [################------------] 32/50 (64.0%) ETA 02:10 
 
 ```text
 screening 102 порохов
-→ уточнение 25 чистых составов
-→ Fast DE: 50 пар
-→ Fast DE: 50 троек
+→ Fast DE: 10 чистых составов
+→ screening: 300 уникальных пар
+→ Fast DE: 40 лучших + 10 случайных пар
 → Final DE: 10 пар
+→ screening: 2300 уникальных троек
+→ Fast DE: 80 лучших + 20 случайных троек
 → Final DE: 10 троек
 → три итоговые карты
 → финальная сводная таблица в консоли и `Tables/final_summary.csv`
@@ -171,12 +178,14 @@ screening 102 порохов
 ```text
 v_mz(+20/+50), l_m(+20/+50), p_m_max(+20/+50), eta_e(+20), W_pm
 ```
-```
+
+В `final_summary.csv` давления сохраняются с тремя знаками после запятой,
+`W_pm` и `score` — с шестью, остальные численные показатели — с двумя.
 
 Для проверки можно временно уменьшить лимиты, например:
 
 ```powershell
---screen-top-n 3 --fast-pair-limit 1 --fast-triplet-limit 1 `
+--screen-top-n 3 --single-fast-limit 1 --fast-pair-limit 1 --fast-triplet-limit 1 `
 --final-pair-limit 1 --final-triplet-limit 1 --population 4 --generations 1
 ```
 
@@ -236,8 +245,10 @@ Results/Inverse problem/W_pm/Other/pairwise_run.log
 
 ```text
 Results/Inverse problem/W_pm/Tables/single_component_results.csv
+Results/Inverse problem/W_pm/Tables/pair_screening.csv
 Results/Inverse problem/W_pm/Tables/fast_triplet_results.csv
 Results/Inverse problem/W_pm/Tables/final_triplet_results.csv
+Results/Inverse problem/W_pm/Tables/triplet_screening.csv
 Results/Inverse problem/W_pm/Tables/final_summary.csv
 Results/Inverse problem/W_pm/Tables/best_composition_maps.csv
 Results/Inverse problem/W_pm/Other/all_compositions_summary.json

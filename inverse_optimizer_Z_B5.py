@@ -1326,6 +1326,7 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     """Запустить CLI Z_B5 из ``main.py`` или отдельного файла."""
     from main import ConsoleProgressReporter
 
+    fast_triplet_limit = args.fast_triplet_limit if args.fast_triplet_limit is not None else 50
     progress = ConsoleProgressReporter()
     config = InverseSearchConfig(
         workers=args.workers,
@@ -1340,14 +1341,14 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     print("Температуры: -50 °C / +20 °C / +50 °C")
     print(
         f"Screening: top-{args.screen_top_n}; fast pairs={args.fast_pair_limit}; "
-        f"fast triplets={args.fast_triplet_limit}; final pairs={args.final_pair_limit}; "
+        f"fast triplets={fast_triplet_limit}; final pairs={args.final_pair_limit}; "
         f"final triplets={args.final_triplet_limit}"
     )
     batch = run_all_zb5_compositions(
         config=config,
         screen_top_n=args.screen_top_n,
         fast_pair_limit=args.fast_pair_limit,
-        fast_triplet_limit=args.fast_triplet_limit,
+        fast_triplet_limit=fast_triplet_limit,
         final_pair_limit=args.final_pair_limit,
         final_triplet_limit=args.final_triplet_limit,
         progress_callback=progress,

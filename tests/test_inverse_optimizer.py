@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from inverse_optimizer import (
@@ -12,6 +14,7 @@ from inverse_optimizer import (
     _decode_triplet_vector,
     _evaluation_cache_key,
     _normalize_triplet_fractions,
+    _format_final_summary_csv_rows,
     _score_point,
     build_mixture_progression,
     format_final_summary_table,
@@ -19,6 +22,7 @@ from inverse_optimizer import (
     run_all_compositions_optimization,
     run_pairwise_optimization,
     run_triplet_optimization,
+    save_all_compositions_optimization,
     screen_powders,
 )
 from inverse_problem import MixturePoint
@@ -312,6 +316,10 @@ class InverseOptimizerTests(unittest.TestCase):
                 progress_callback=progress,
             )
         self.assertEqual(len(result.single_results), 3)
+        self.assertEqual(len(result.pair_screening_results), 3)
+        self.assertEqual(len(result.triplet_screening_results), 1)
+        self.assertEqual(len(result.candidate_pairs), 1)
+        self.assertEqual(len(result.candidate_triplets), 1)
         self.assertEqual(len(result.fast_pair_results), 1)
         self.assertEqual(len(result.final_pair_results), 1)
         self.assertEqual(len(result.fast_triplet_results), 1)
@@ -319,7 +327,17 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertIsNotNone(result.best_single_candidate)
         self.assertIsNotNone(result.best_two_candidate)
         self.assertIsNotNone(result.best_three_candidate)
-        self.assertTrue({"single_de", "fast_pairs", "fast_triplets", "final_pairs", "final_triplets"}.issubset(progress_events))
+        self.assertTrue(
+            {
+                "single_de",
+                "pair_screening",
+                "fast_pairs",
+                "final_pairs",
+                "triplet_screening",
+                "fast_triplets",
+                "final_triplets",
+            }.issubset(progress_events)
+        )
         summary_rows = result.final_summary_rows()
         self.assertEqual(
             {row["summary_category"] for row in summary_rows},
@@ -330,6 +348,69 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertIn("v_mz +20, м/с", summary_table)
         self.assertIn("p_m_max +50, МПа", summary_table)
         self.assertIn("W_pm, м³", summary_table)
+
+    def test_final_summary_csv_rounding_uses_requested_precision(self) -> None:
+        rows = _format_final_summary_csv_rows(
+            [
+                {
+                    "p_max_plus20_mpa": 123.45678,
+                    "W_pm_plus20_m3": 0.123456789,
+                    "v_mz_plus20_m_s": 700.1234,
+                    "mass_percentages": [37.654, 62.346],
+                    "component_count": 2,
+                }
+            ]
+        )
+        self.assertEqual(rows[0]["p_max_plus20_mpa"], "123.457")
+        self.assertEqual(rows[0]["W_pm_plus20_m3"], "0.123457")
+        self.assertEqual(rows[0]["v_mz_plus20_m_s"], "700.12")
+        self.assertEqual(rows[0]["mass_percentages"], "[37.65, 62.35]")
+        self.assertEqual(rows[0]["component_count"], 2)
+
+    def test_all_compositions_save_keeps_three_final_maps(self) -> None:
+        def fake_worker(job: InverseJob) -> MixturePoint:
+            if job.powder_c is None:
+                fractions = (job.alpha, 1.0 - job.alpha)
+                names = (job.powder_a, job.powder_b)
+            else:
+                fractions = (job.alpha, job.beta, 1.0 - job.alpha - job.beta)
+                names = (job.powder_a, job.powder_b, job.powder_c)
+            objective = (
+                abs(job.delta_kg_m3 - 500.0) / 1000.0
+                + abs(job.charge_ratio - 0.30)
+                + sum(abs(value - 1.0 / len(fractions)) for value in fractions)
+            )
+            base = synthetic_point(0.5, objective, True)
+            return MixturePoint(
+                component_names=names,
+                fractions=fractions,
+                masses_kg=fractions,
+                metrics=base.metrics,
+                margins=base.margins,
+                constraint_flags=base.constraint_flags,
+                feasible=True,
+                status="feasible",
+            )
+
+        config = InverseSearchConfig(workers=1, population_size=4, generations=1)
+        with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):
+            result = run_all_compositions_optimization(
+                ("A", "B", "C", "D"),
+                config,
+                screen_top_n=3,
+                single_fast_limit=2,
+                fast_pair_limit=1,
+                fast_triplet_limit=1,
+                final_pair_limit=1,
+                final_triplet_limit=1,
+            )
+            with TemporaryDirectory() as directory:
+                output = save_all_compositions_optimization(result, Path(directory))
+                self.assertTrue((output / "Graphs" / "best_single_component_map.png").is_file())
+                self.assertTrue((output / "Graphs" / "best_two_component_map.png").is_file())
+                self.assertTrue((output / "Graphs" / "best_three_component_map.png").is_file())
+                summary = (output / "Tables" / "final_summary.csv").read_text(encoding="utf-8")
+                self.assertIn("0.", summary)
 
 
 if __name__ == "__main__":
