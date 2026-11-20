@@ -4,6 +4,11 @@
   "markdown-preview-enhanced.codeBlockTheme": "github-dark.css",
   "markdown-preview-enhanced.mermaidTheme": "dark",
   "workbench.editorAssociations": {
-    "*.csv": "workbench.editors.textFileEditor"
-  }
+    "*.csv": "csv.editor"
+  },
+  "csv.enabled": true,
+  "csv.separatorMode": "extension",
+  "csv.defaultSeparator": ",",
+  "csv.columnColorMode": "theme",
+  "csv.showTrailingEmptyRow": false
 }
