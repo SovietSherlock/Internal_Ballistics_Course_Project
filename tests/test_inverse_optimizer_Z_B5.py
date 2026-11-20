@@ -72,6 +72,7 @@ class ZB5OptimizerTests(unittest.TestCase):
 
     def test_batch_uses_corrected_zb5_formula(self) -> None:
         config = InverseSearchConfig(workers=1, population_size=4, generations=1)
+        progress_events: list[str] = []
         with patch("inverse_optimizer_Z_B5._evaluate_zb5_job", side_effect=fake_zb5_point):
             result = run_all_zb5_compositions(
                 ("A", "B", "C"),
@@ -81,10 +82,38 @@ class ZB5OptimizerTests(unittest.TestCase):
                 fast_triplet_limit=1,
                 final_pair_limit=1,
                 final_triplet_limit=1,
+                progress_callback=lambda stage, current, total, details: progress_events.append(stage),
             )
         self.assertEqual(len(result.single_results), 3)
+        self.assertTrue(all(result_item.powder_names for result_item in result.single_results))
+        self.assertTrue(
+            all(
+                abs((result_item.best_evaluation.fractions or result_item.best_evaluation.point.fractions)[0] - 1.0)
+                < 1e-12
+                for result_item in result.single_results
+            )
+        )
+        self.assertEqual(len(result.pair_screening_results), 3)
+        self.assertEqual(len(result.triplet_screening_results), 1)
+        self.assertEqual(len(result.candidate_pairs), 1)
+        self.assertEqual(len(result.candidate_triplets), 1)
+        self.assertEqual(
+            sum(item.selection_source == "ranked" for item in result.pair_screening_results),
+            1,
+        )
         self.assertEqual(len(result.fast_pair_results), 1)
         self.assertEqual(len(result.fast_triplet_results), 1)
+        self.assertTrue(
+            {
+                "zb5_single_de",
+                "zb5_pair_screening",
+                "zb5_fast_pairs",
+                "zb5_final_pairs",
+                "zb5_triplet_screening",
+                "zb5_fast_triplets",
+                "zb5_final_triplets",
+            }.issubset(progress_events)
+        )
         rows = result.final_summary_rows()
         self.assertEqual(len(rows), 3)
         self.assertTrue(all(abs(row["Z_B5"] - 0.4) < 1e-12 for row in rows))
@@ -187,6 +216,8 @@ class ZB5OptimizerTests(unittest.TestCase):
                 )
                 save_zb5_batch(result, output)
             self.assertTrue((output / "Tables" / "final_summary_Z_B5.csv").is_file())
+            self.assertTrue((output / "Tables" / "pair_screening_Z_B5.csv").is_file())
+            self.assertTrue((output / "Tables" / "triplet_screening_Z_B5.csv").is_file())
             self.assertTrue((output / "Other" / "Z_B5_run.log").is_file())
             self.assertTrue((output / "Graphs" / "best_three_component_Z_B5_map.png").is_file())
 

@@ -40,8 +40,15 @@ from inverse_optimizer import (
     ALPHA_FINAL_STEP,
     DEFAULT_FAST_PAIR_LIMIT,
     DEFAULT_FINAL_PAIR_LIMIT,
+    DEFAULT_FAST_TRIPLET_LIMIT,
+    DEFAULT_PAIR_SCREEN_RANDOM_LIMIT,
+    DEFAULT_PAIR_SCREEN_RANKED_LIMIT,
     DEFAULT_SCREEN_TOP_POWDERS,
+    DEFAULT_SINGLE_FAST_LIMIT,
+    DEFAULT_TRIPLET_SCREEN_RANDOM_LIMIT,
+    DEFAULT_TRIPLET_SCREEN_RANKED_LIMIT,
     FAST_ALPHA_STEP,
+    CompositionScreeningResult,
     InverseEvaluation,
     InverseSearchConfig,
     MAX_PRESSURE_MPA,
@@ -56,6 +63,9 @@ from inverse_optimizer import (
     _mutate_and_crossover_triplet,
     _notify_progress,
     _normalize_triplet_fractions,
+    _screening_pair_vectors,
+    _screening_triplet_vectors,
+    _select_screening_candidates,
     _screening_config,
     _screening_vectors,
     _write_csv,
@@ -482,6 +492,7 @@ def _local_zb5_refinement(
     executor: Executor | None,
     evaluations: list[InverseEvaluation],
     cache_lock: threading.Lock | None,
+    fixed_alpha: float | None = None,
 ) -> InverseEvaluation:
     """Выполнить координатное уточнение по критерию Z_B5."""
     component_count = len(names)
@@ -498,6 +509,8 @@ def _local_zb5_refinement(
             if 0 <= index < len(config.charge_ratio_values):
                 candidates.append((encoded[0], float(index), *encoded[2:]))
         for coordinate in range(2, len(encoded)):
+            if fixed_alpha is not None:
+                continue
             for direction in (-1.0, 1.0):
                 trial = list(encoded)
                 trial[coordinate] = min(max(trial[coordinate] + direction * config.alpha_step, 0.0), 1.0)
@@ -711,6 +724,191 @@ def refine_zb5_single_powders(
     return results
 
 
+def run_zb5_single_fast_powders(
+    powders: Sequence[str],
+    all_powders: Sequence[str],
+    config: InverseSearchConfig,
+    *,
+    executor: Executor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    cache_lock: threading.Lock,
+    progress_callback: ProgressCallback | None = None,
+) -> list[ZB5OptimizationResult]:
+    """Выполнить быстрый DE для выбранных чистых порохов."""
+    names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
+    available = tuple(dict.fromkeys(name.strip() for name in all_powders if name.strip()))
+    if not names or len(available) < 2:
+        raise SensitivityInputError("Для быстрого уточнения чистых составов нужны пороха")
+    fast_config = _screening_config(config)
+    def run_one(index: int, components: tuple[str, ...]) -> ZB5OptimizationResult:
+        powder_name = components[0]
+        reference = next(name for name in available if name != powder_name)
+        return run_zb5_optimization(
+            (powder_name, reference),
+            replace(fast_config, seed=config.seed + 30_000 + index),
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            fixed_alpha=1.0,
+        )
+
+    return _run_zb5_composition_stage(
+        [(name,) for name in names],
+        "zb5_single_de",
+        run_one,
+        config.workers,
+        progress_callback,
+    )
+
+
+def _run_zb5_composition_stage(
+    compositions: Sequence[Sequence[str]],
+    stage: str,
+    runner: Callable[[int, tuple[str, ...]], Any],
+    workers: int,
+    progress_callback: ProgressCallback | None,
+) -> list[Any]:
+    """Запустить параллельную Z_B5-стадию с показателем критерия в progressbar."""
+    normalized = [tuple(item) for item in compositions]
+    _notify_progress(progress_callback, stage, 0, len(normalized), {})
+    if not normalized:
+        return []
+    results: list[Any | None] = [None] * len(normalized)
+    with ThreadPoolExecutor(max_workers=min(max(1, workers), len(normalized))) as pool:
+        future_to_index = {
+            pool.submit(runner, index, composition): index
+            for index, composition in enumerate(normalized)
+        }
+        completed = 0
+        for future in as_completed(future_to_index):
+            index = future_to_index[future]
+            result = future.result()
+            results[index] = result
+            completed += 1
+            best = result.best_feasible or result.best_evaluation
+            _notify_progress(
+                progress_callback,
+                stage,
+                completed,
+                len(normalized),
+                {
+                    "components": normalized[index],
+                    "best_score": best.score,
+                    "best_z_b5": best.point.metrics.get("Z_B5"),
+                },
+            )
+    return [result for result in results if result is not None]
+
+
+def _screen_zb5_compositions(
+    compositions: Sequence[Sequence[str]],
+    config: InverseSearchConfig | None,
+    *,
+    component_count: int,
+    stage: str,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> list[CompositionScreeningResult]:
+    """Проверить пары или тройки на фиксированной грубой Z_B5-сетке."""
+    config = config or InverseSearchConfig()
+    config.validate()
+    shared_cache = cache if cache is not None else {}
+    shared_cache_lock = cache_lock or threading.Lock()
+    owns_executor = executor is None and config.workers > 1
+    worker_executor = (
+        ProcessPoolExecutor(max_workers=config.workers) if owns_executor else executor
+    )
+    screening_config = _screening_config(config)
+    vectors: Sequence[Sequence[float]] = (
+        _screening_pair_vectors(screening_config)
+        if component_count == 2
+        else _screening_triplet_vectors(screening_config)
+    )
+
+    def run_one(_index: int, components: tuple[str, ...]) -> CompositionScreeningResult:
+        started = time.perf_counter()
+        evaluations = _evaluate_zb5_vectors(
+            vectors,
+            components,
+            screening_config,
+            shared_cache,
+            worker_executor,
+            generation=0,
+            source=stage,
+            cache_lock=shared_cache_lock,
+        )
+        return CompositionScreeningResult(
+            component_names=components,
+            best_evaluation=min(evaluations, key=lambda item: item.score),
+            probes_count=len(evaluations),
+            execution_time_s=time.perf_counter() - started,
+        )
+
+    try:
+        results = _run_zb5_composition_stage(
+            compositions,
+            stage,
+            run_one,
+            config.workers,
+            progress_callback,
+        )
+        results.sort(key=lambda item: (item.best_evaluation.score, item.component_names))
+        for rank, item in enumerate(results, 1):
+            item.screening_rank = rank
+        return results
+    finally:
+        if owns_executor and worker_executor is not None:
+            worker_executor.shutdown(wait=True)
+
+
+def screen_zb5_pairs(
+    powders: Sequence[str],
+    config: InverseSearchConfig | None = None,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> list[CompositionScreeningResult]:
+    """Ранжировать все уникальные пары отобранных порошков по Z_B5."""
+    names = _validate_powders(powders)
+    return _screen_zb5_compositions(
+        list(combinations(names, 2)),
+        config,
+        component_count=2,
+        stage="zb5_pair_screening",
+        executor=executor,
+        cache=cache,
+        cache_lock=cache_lock,
+        progress_callback=progress_callback,
+    )
+
+
+def screen_zb5_triplets(
+    powders: Sequence[str],
+    config: InverseSearchConfig | None = None,
+    *,
+    executor: Executor | None = None,
+    cache: dict[tuple[Any, ...], MixturePoint] | None = None,
+    cache_lock: threading.Lock | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> list[CompositionScreeningResult]:
+    """Ранжировать все уникальные тройки отобранных порошков по Z_B5."""
+    names = _validate_powders(powders)
+    return _screen_zb5_compositions(
+        list(combinations(names, 3)),
+        config,
+        component_count=3,
+        stage="zb5_triplet_screening",
+        executor=executor,
+        cache=cache,
+        cache_lock=cache_lock,
+        progress_callback=progress_callback,
+    )
+
+
 def run_zb5_optimization(
     component_names: Sequence[str],
     config: InverseSearchConfig | None = None,
@@ -719,6 +917,7 @@ def run_zb5_optimization(
     cache: dict[tuple[Any, ...], MixturePoint] | None = None,
     cache_lock: threading.Lock | None = None,
     progress_callback: ProgressCallback | None = None,
+    fixed_alpha: float | None = None,
 ) -> ZB5OptimizationResult:
     """Запустить DE для фиксированной пары или тройки компонентов."""
     config = config or InverseSearchConfig()
@@ -726,6 +925,8 @@ def run_zb5_optimization(
     names = tuple(name.strip() for name in component_names)
     if len(names) not in (2, 3) or len(set(names)) != len(names) or any(not name for name in names):
         raise SensitivityInputError("Для Z_B5 нужны две или три разные марки пороха")
+    if fixed_alpha is not None and not 0.0 <= fixed_alpha <= 1.0:
+        raise SensitivityInputError("Фиксированная массовая доля должна находиться в [0, 1]")
     started = time.perf_counter()
     shared_cache = cache if cache is not None else {}
     lock = cache_lock or threading.Lock()
@@ -735,7 +936,7 @@ def run_zb5_optimization(
     history: list[dict[str, Any]] = []
     component_count = len(names)
     population = (
-        _initial_population(config)
+        _initial_population(config, fixed_alpha=fixed_alpha)
         if component_count == 2
         else _initial_triplet_population(config)
     )
@@ -762,7 +963,13 @@ def run_zb5_optimization(
         for generation in range(1, config.generations + 1):
             trials = [
                 (
-                    _mutate_and_crossover(population, index, rng, config)
+                    _mutate_and_crossover(
+                        population,
+                        index,
+                        rng,
+                        config,
+                        fixed_alpha=fixed_alpha,
+                    )
                     if component_count == 2
                     else _mutate_and_crossover_triplet(population, index, rng, config)
                 )
@@ -839,6 +1046,7 @@ def run_zb5_optimization(
             worker_executor,
             evaluations,
             lock,
+            fixed_alpha=fixed_alpha,
         )
         if global_best.point.feasible and (
             best_feasible is None or global_best.score < best_feasible.score
@@ -878,10 +1086,12 @@ def _best_zb5_category(result: ZB5OptimizationResult, component_count: int) -> I
 class ZB5BatchResult:
     config: InverseSearchConfig
     screening: ZB5ScreeningRun
-    single_results: list[ZB5SingleOptimizationResult]
+    single_results: list[ZB5OptimizationResult]
+    pair_screening_results: list[CompositionScreeningResult]
     candidate_pairs: list[tuple[str, str]]
     fast_pair_results: list[ZB5OptimizationResult]
     final_pair_results: list[ZB5OptimizationResult]
+    triplet_screening_results: list[CompositionScreeningResult]
     candidate_triplets: list[tuple[str, str, str]]
     fast_triplet_results: list[ZB5OptimizationResult]
     final_triplet_results: list[ZB5OptimizationResult]
@@ -928,6 +1138,24 @@ class ZB5BatchResult:
         return rows
 
     def summary(self) -> dict[str, Any]:
+        category_rows: dict[str, Any] = {}
+        for count, label in (
+            (1, "best_single_component"),
+            (2, "best_two_component"),
+            (3, "best_three_component"),
+        ):
+            candidate = self.best_category_candidate(count)
+            if candidate is None:
+                category_rows[label] = None
+                continue
+            result, evaluation = candidate
+            names = result.powder_names
+            category_rows[label] = evaluation.to_row(
+                names[0],
+                names[1],
+                True,
+                component_names=names,
+            )
         return {
             "criterion": "Z_B5",
             "formula": "(l_m_minus50 - l_m_plus50) / l_m_plus20",
@@ -936,13 +1164,38 @@ class ZB5BatchResult:
             "top_powders": list(self.screening.top_powders),
             "screening_count": len(self.screening.results),
             "single_results_count": len(self.single_results),
+            "pair_screening_count": len(self.pair_screening_results),
+            "candidate_pairs_count": len(self.candidate_pairs),
+            "ranked_pairs_count": sum(
+                item.selection_source == "ranked" for item in self.pair_screening_results
+            ),
+            "random_pairs_count": sum(
+                item.selection_source == "random" for item in self.pair_screening_results
+            ),
             "fast_pairs_count": len(self.fast_pair_results),
             "final_pairs_count": len(self.final_pair_results),
+            "triplet_screening_count": len(self.triplet_screening_results),
+            "candidate_triplets_count": len(self.candidate_triplets),
+            "pair_screening_probes_per_candidate": len(
+                _screening_pair_vectors(_screening_config(self.config))
+            ),
+            "triplet_screening_probes_per_candidate": len(
+                _screening_triplet_vectors(_screening_config(self.config))
+            ),
+            "ranked_triplets_count": sum(
+                item.selection_source == "ranked" for item in self.triplet_screening_results
+            ),
+            "random_triplets_count": sum(
+                item.selection_source == "random" for item in self.triplet_screening_results
+            ),
             "fast_triplets_count": len(self.fast_triplet_results),
             "final_triplets_count": len(self.final_triplet_results),
+            "candidate_pairs": [list(pair) for pair in self.candidate_pairs],
+            "candidate_triplets": [list(triplet) for triplet in self.candidate_triplets],
             "cache_size": self.cache_size,
             "execution_time_s": self.execution_time_s,
             "final_summary": self.final_summary_rows(),
+            **category_rows,
         }
 
 
@@ -989,24 +1242,38 @@ def run_all_zb5_compositions(
     config: InverseSearchConfig | None = None,
     *,
     screen_top_n: int = DEFAULT_SCREEN_TOP_POWDERS,
+    single_fast_limit: int = DEFAULT_SINGLE_FAST_LIMIT,
     fast_pair_limit: int = DEFAULT_FAST_PAIR_LIMIT,
-    fast_triplet_limit: int = 50,
+    fast_triplet_limit: int = DEFAULT_FAST_TRIPLET_LIMIT,
+    pair_screen_ranked_limit: int = DEFAULT_PAIR_SCREEN_RANKED_LIMIT,
+    pair_screen_random_limit: int = DEFAULT_PAIR_SCREEN_RANDOM_LIMIT,
+    triplet_screen_ranked_limit: int = DEFAULT_TRIPLET_SCREEN_RANKED_LIMIT,
+    triplet_screen_random_limit: int = DEFAULT_TRIPLET_SCREEN_RANDOM_LIMIT,
     final_pair_limit: int = DEFAULT_FINAL_PAIR_LIMIT,
     final_triplet_limit: int = 10,
     progress_callback: ProgressCallback | None = None,
 ) -> ZB5BatchResult:
-    """Выполнить полный batch Z_B5 для одиночных составов, пар и троек."""
+    """Выполнить иерархический batch Z_B5 для одиночных составов, пар и троек."""
     config = config or InverseSearchConfig()
     config.validate()
     for value, label in (
         (screen_top_n, "screen_top_n"),
+        (single_fast_limit, "single_fast_limit"),
         (fast_pair_limit, "fast_pair_limit"),
         (fast_triplet_limit, "fast_triplet_limit"),
+        (pair_screen_ranked_limit, "pair_screen_ranked_limit"),
+        (triplet_screen_ranked_limit, "triplet_screen_ranked_limit"),
         (final_pair_limit, "final_pair_limit"),
         (final_triplet_limit, "final_triplet_limit"),
     ):
         if not isinstance(value, int) or value <= 0:
             raise SensitivityInputError(f"{label} должен быть положительным целым числом")
+    for value, label in (
+        (pair_screen_random_limit, "pair_screen_random_limit"),
+        (triplet_screen_random_limit, "triplet_screen_random_limit"),
+    ):
+        if not isinstance(value, int) or value < 0:
+            raise SensitivityInputError(f"{label} должен быть неотрицательным целым числом")
     all_names = _validate_powders(powders if powders is not None else get_powder_names())
     started = time.perf_counter()
     cache: dict[tuple[Any, ...], MixturePoint] = {}
@@ -1023,8 +1290,8 @@ def run_all_zb5_compositions(
             cache_lock=cache_lock,
             progress_callback=progress_callback,
         )
-        singles = refine_zb5_single_powders(
-            screening.top_powders,
+        singles = run_zb5_single_fast_powders(
+            screening.top_powders[:single_fast_limit],
             all_names,
             config,
             executor=executor,
@@ -1032,9 +1299,23 @@ def run_all_zb5_compositions(
             cache_lock=cache_lock,
             progress_callback=progress_callback,
         )
-        pairs = list(combinations(screening.top_powders, 2))[:fast_pair_limit]
-        triplets = list(combinations(screening.top_powders, 3))[:fast_triplet_limit]
         fast_config = _screening_config(config)
+
+        pair_screening_results = screen_zb5_pairs(
+            screening.top_powders,
+            config,
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            progress_callback=progress_callback,
+        )
+        pairs, _ = _select_screening_candidates(
+            pair_screening_results,
+            pair_screen_ranked_limit,
+            pair_screen_random_limit,
+            fast_pair_limit,
+            config.seed + 40_000,
+        )
 
         def fast_pair(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
             return run_zb5_optimization(
@@ -1045,25 +1326,17 @@ def run_all_zb5_compositions(
                 cache_lock=cache_lock,
             )
 
-        def fast_triplet(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
-            return run_zb5_optimization(
-                names,
-                replace(fast_config, seed=config.seed + 1_000 + index),
-                executor=executor,
-                cache=cache,
-                cache_lock=cache_lock,
-            )
-
-        fast_pairs = _run_zb5_stage(pairs, "zb5_fast_pairs", fast_pair, config.workers, progress_callback)
-        fast_triplets = _run_zb5_stage(triplets, "zb5_fast_triplets", fast_triplet, config.workers, progress_callback)
+        fast_pairs = _run_zb5_composition_stage(
+            pairs,
+            "zb5_fast_pairs",
+            fast_pair,
+            config.workers,
+            progress_callback,
+        )
         final_pairs_with_scores = sorted(
             zip(pairs, fast_pairs),
             key=lambda item: (item[1].best_feasible or item[1].best_evaluation).score,
         )[:final_pair_limit]
-        final_triplets_with_scores = sorted(
-            zip(triplets, fast_triplets),
-            key=lambda item: (item[1].best_feasible or item[1].best_evaluation).score,
-        )[:final_triplet_limit]
         final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
 
         def final_pair(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
@@ -1075,6 +1348,51 @@ def run_all_zb5_compositions(
                 cache_lock=cache_lock,
             )
 
+        final_pairs = _run_zb5_composition_stage(
+            [item[0] for item in final_pairs_with_scores],
+            "zb5_final_pairs",
+            final_pair,
+            config.workers,
+            progress_callback,
+        )
+
+        triplet_screening_results = screen_zb5_triplets(
+            screening.top_powders,
+            config,
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            progress_callback=progress_callback,
+        )
+        triplets, _ = _select_screening_candidates(
+            triplet_screening_results,
+            triplet_screen_ranked_limit,
+            triplet_screen_random_limit,
+            fast_triplet_limit,
+            config.seed + 50_000,
+        )
+
+        def fast_triplet(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
+            return run_zb5_optimization(
+                names,
+                replace(fast_config, seed=config.seed + 1_000 + index),
+                executor=executor,
+                cache=cache,
+                cache_lock=cache_lock,
+            )
+
+        fast_triplets = _run_zb5_composition_stage(
+            triplets,
+            "zb5_fast_triplets",
+            fast_triplet,
+            config.workers,
+            progress_callback,
+        )
+        final_triplets_with_scores = sorted(
+            zip(triplets, fast_triplets),
+            key=lambda item: (item[1].best_feasible or item[1].best_evaluation).score,
+        )[:final_triplet_limit]
+
         def final_triplet(index: int, names: tuple[str, ...]) -> ZB5OptimizationResult:
             return run_zb5_optimization(
                 names,
@@ -1084,14 +1402,7 @@ def run_all_zb5_compositions(
                 cache_lock=cache_lock,
             )
 
-        final_pairs = _run_zb5_stage(
-            [item[0] for item in final_pairs_with_scores],
-            "zb5_final_pairs",
-            final_pair,
-            config.workers,
-            progress_callback,
-        )
-        final_triplets = _run_zb5_stage(
+        final_triplets = _run_zb5_composition_stage(
             [item[0] for item in final_triplets_with_scores],
             "zb5_final_triplets",
             final_triplet,
@@ -1102,9 +1413,11 @@ def run_all_zb5_compositions(
             config=config,
             screening=screening,
             single_results=singles,
+            pair_screening_results=pair_screening_results,
             candidate_pairs=pairs,
             fast_pair_results=fast_pairs,
             final_pair_results=final_pairs,
+            triplet_screening_results=triplet_screening_results,
             candidate_triplets=triplets,
             fast_triplet_results=fast_triplets,
             final_triplet_results=final_triplets,
@@ -1345,10 +1658,18 @@ def save_zb5_batch(
     _write_csv(tables_dir / "powder_screening_Z_B5.csv", [item.to_row(index) for index, item in enumerate(result.screening.results, 1)])
     _write_csv(
         tables_dir / "single_component_results_Z_B5.csv",
-        [(item.best_feasible or item.best_evaluation).to_row(item.powder_a, item.powder_b, True) for item in result.single_results],
+        [_zb5_result_row(item, "fast_single") for item in result.single_results],
+    )
+    _write_csv(
+        tables_dir / "pair_screening_Z_B5.csv",
+        [item.to_row() for item in result.pair_screening_results],
     )
     _write_csv(tables_dir / "fast_pair_results_Z_B5.csv", [_zb5_result_row(item, "fast") for item in result.fast_pair_results])
     _write_csv(tables_dir / "final_pair_results_Z_B5.csv", [_zb5_result_row(item, "final") for item in result.final_pair_results])
+    _write_csv(
+        tables_dir / "triplet_screening_Z_B5.csv",
+        [item.to_row() for item in result.triplet_screening_results],
+    )
     _write_csv(tables_dir / "fast_triplet_results_Z_B5.csv", [_zb5_result_row(item, "fast") for item in result.fast_triplet_results])
     _write_csv(tables_dir / "final_triplet_results_Z_B5.csv", [_zb5_result_row(item, "final") for item in result.final_triplet_results])
     _write_csv(tables_dir / "final_summary_Z_B5.csv", result.final_summary_rows())
@@ -1374,8 +1695,14 @@ def save_zb5_batch(
                 f"screening_count={len(result.screening.results)}",
                 f"top_powders={len(result.screening.top_powders)}",
                 f"single_results={len(result.single_results)}",
+                f"pair_screening={len(result.pair_screening_results)}",
+                f"ranked_pairs={sum(item.selection_source == 'ranked' for item in result.pair_screening_results)}",
+                f"random_pairs={sum(item.selection_source == 'random' for item in result.pair_screening_results)}",
                 f"fast_pairs={len(result.fast_pair_results)}",
                 f"final_pairs={len(result.final_pair_results)}",
+                f"triplet_screening={len(result.triplet_screening_results)}",
+                f"ranked_triplets={sum(item.selection_source == 'ranked' for item in result.triplet_screening_results)}",
+                f"random_triplets={sum(item.selection_source == 'random' for item in result.triplet_screening_results)}",
                 f"fast_triplets={len(result.fast_triplet_results)}",
                 f"final_triplets={len(result.final_triplet_results)}",
                 f"cache_size={result.cache_size}",
@@ -1412,7 +1739,11 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     """Запустить CLI Z_B5 из ``main.py`` или отдельного файла."""
     from main import ConsoleProgressReporter
 
-    fast_triplet_limit = args.fast_triplet_limit if args.fast_triplet_limit is not None else 50
+    fast_triplet_limit = (
+        args.fast_triplet_limit
+        if args.fast_triplet_limit is not None
+        else args.triplet_screen_ranked_limit + args.triplet_screen_random_limit
+    )
     progress = ConsoleProgressReporter()
     config = InverseSearchConfig(
         workers=args.workers,
@@ -1426,15 +1757,23 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     print("Формула: Z_B5=(l_m_minus50-l_m_plus50)/l_m_plus20; оптимизируется |Z_B5|")
     print("Температуры: -50 °C / +20 °C / +50 °C")
     print(
-        f"Screening: top-{args.screen_top_n}; fast pairs={args.fast_pair_limit}; "
+        f"Screening: top-{args.screen_top_n}; fast singles={args.single_fast_limit}; "
+        f"pair ranked/random={args.pair_screen_ranked_limit}/{args.pair_screen_random_limit}; "
+        f"fast pairs={args.fast_pair_limit}; "
+        f"triplet ranked/random={args.triplet_screen_ranked_limit}/{args.triplet_screen_random_limit}; "
         f"fast triplets={fast_triplet_limit}; final pairs={args.final_pair_limit}; "
         f"final triplets={args.final_triplet_limit}"
     )
     batch = run_all_zb5_compositions(
         config=config,
         screen_top_n=args.screen_top_n,
+        single_fast_limit=args.single_fast_limit,
         fast_pair_limit=args.fast_pair_limit,
         fast_triplet_limit=fast_triplet_limit,
+        pair_screen_ranked_limit=args.pair_screen_ranked_limit,
+        pair_screen_random_limit=args.pair_screen_random_limit,
+        triplet_screen_ranked_limit=args.triplet_screen_ranked_limit,
+        triplet_screen_random_limit=args.triplet_screen_random_limit,
         final_pair_limit=args.final_pair_limit,
         final_triplet_limit=args.final_triplet_limit,
         progress_callback=progress,
@@ -1444,7 +1783,9 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
         f"Screening: {len(batch.screening.results)} порохов, оставлено {len(batch.screening.top_powders)}"
     )
     print(
-        f"Одиночные: {len(batch.single_results)}; пары fast/final={len(batch.fast_pair_results)}/{len(batch.final_pair_results)}; "
+        f"Одиночные: {len(batch.single_results)}; "
+        f"screening пар/троек={len(batch.pair_screening_results)}/{len(batch.triplet_screening_results)}; "
+        f"пары fast/final={len(batch.fast_pair_results)}/{len(batch.final_pair_results)}; "
         f"тройки fast/final={len(batch.fast_triplet_results)}/{len(batch.final_triplet_results)}; cache={batch.cache_size}"
     )
     print(f"Общее время: {batch.execution_time_s:.3f} с")
@@ -1467,7 +1808,12 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--de-cr", type=float, default=0.8)
     parser.add_argument("--screen-top-n", type=int, default=DEFAULT_SCREEN_TOP_POWDERS)
     parser.add_argument("--fast-pair-limit", type=int, default=DEFAULT_FAST_PAIR_LIMIT)
-    parser.add_argument("--fast-triplet-limit", type=int, default=50)
+    parser.add_argument("--single-fast-limit", type=int, default=DEFAULT_SINGLE_FAST_LIMIT)
+    parser.add_argument("--fast-triplet-limit", type=int, default=DEFAULT_FAST_TRIPLET_LIMIT)
+    parser.add_argument("--pair-screen-ranked-limit", type=int, default=DEFAULT_PAIR_SCREEN_RANKED_LIMIT)
+    parser.add_argument("--pair-screen-random-limit", type=int, default=DEFAULT_PAIR_SCREEN_RANDOM_LIMIT)
+    parser.add_argument("--triplet-screen-ranked-limit", type=int, default=DEFAULT_TRIPLET_SCREEN_RANKED_LIMIT)
+    parser.add_argument("--triplet-screen-random-limit", type=int, default=DEFAULT_TRIPLET_SCREEN_RANDOM_LIMIT)
     parser.add_argument("--final-pair-limit", type=int, default=DEFAULT_FINAL_PAIR_LIMIT)
     parser.add_argument("--final-triplet-limit", type=int, default=10)
     parser.add_argument("--output-root", type=Path, default=None)
