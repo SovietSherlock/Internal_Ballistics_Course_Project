@@ -13,6 +13,12 @@ from inverse_optimizer_Z_B5 import (
     ZB5Job,
     _evaluate_zb5_job,
     _score_zb5_point,
+    ZB5_GRAPH_DELTA_TICK_KG_M3,
+    ZB5_GRAPH_OMEGA_OVER_Q_TICK,
+    ZB5_DELTA_MIN_KG_M3,
+    ZB5_DELTA_MAX_KG_M3,
+    ZB5_OMEGA_OVER_Q_MIN,
+    ZB5_OMEGA_OVER_Q_MAX,
     format_zb5_summary_table,
     run_all_zb5_compositions,
     save_zb5_batch,
@@ -87,12 +93,16 @@ class ZB5OptimizerTests(unittest.TestCase):
             )
         self.assertEqual(len(result.single_results), 3)
         self.assertTrue(all(result_item.powder_names for result_item in result.single_results))
-        self.assertEqual(result.config.delta_values[0], 50.0)
-        self.assertEqual(result.config.delta_values[-1], 400.0)
-        self.assertEqual(len(result.config.delta_values), 15)
+        self.assertEqual(result.config.delta_values[0], 25.0)
+        self.assertEqual(result.config.delta_values[-1], 325.0)
+        self.assertEqual(len(result.config.delta_values), 13)
         self.assertEqual(result.config.charge_ratio_values[0], 0.25)
         self.assertEqual(result.config.charge_ratio_values[-1], 0.70)
         self.assertEqual(len(result.config.charge_ratio_values), 19)
+        self.assertEqual((ZB5_DELTA_MIN_KG_M3, ZB5_DELTA_MAX_KG_M3), (25.0, 325.0))
+        self.assertEqual((ZB5_OMEGA_OVER_Q_MIN, ZB5_OMEGA_OVER_Q_MAX), (0.25, 0.70))
+        self.assertEqual(ZB5_GRAPH_DELTA_TICK_KG_M3, 50.0)
+        self.assertEqual(ZB5_GRAPH_OMEGA_OVER_Q_TICK, 0.05)
         self.assertEqual(config.delta_values[0], 200.0)
         self.assertEqual(config.delta_values[-1], 850.0)
         self.assertEqual(config.charge_ratio_values[0], 0.075)

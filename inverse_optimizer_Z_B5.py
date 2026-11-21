@@ -80,14 +80,16 @@ ZB5_TEMPERATURES_K = tuple(value + 273.15 for value in ZB5_TEMPERATURES_C)
 ZB5_STAGE_NAMES = ("minus50", "plus20", "plus50")
 
 # Диапазоны обратной задачи Z_B5 намеренно отделены от диапазонов W_pm.
-# Шаги остаются прежними, но новый диапазон позволяет проверить найденные
-# на границах решения в расширенной области параметров.
-ZB5_DELTA_MIN_KG_M3 = 50.0
-ZB5_DELTA_MAX_KG_M3 = 400.0
+# Шаги остаются прежними, а диапазон Delta смещён вниз, чтобы проверить
+# найденные на прежней левой границе решения в расширенной области параметров.
+ZB5_DELTA_MIN_KG_M3 = 25.0
+ZB5_DELTA_MAX_KG_M3 = 325.0
 ZB5_DELTA_STEP_KG_M3 = 25.0
 ZB5_OMEGA_OVER_Q_MIN = 0.25
 ZB5_OMEGA_OVER_Q_MAX = 0.70
 ZB5_OMEGA_OVER_Q_STEP = 0.025
+ZB5_GRAPH_DELTA_TICK_KG_M3 = 50.0
+ZB5_GRAPH_OMEGA_OVER_Q_TICK = 0.05
 
 
 def _zb5_grid_config(config: InverseSearchConfig) -> InverseSearchConfig:
@@ -1611,6 +1613,7 @@ def _save_zb5_maps(
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import MultipleLocator
 
     values = [
         row.get("criterion_abs_Z_B5")
@@ -1674,6 +1677,8 @@ def _save_zb5_maps(
         axis.set_title(f"Z_B5: {category}\n{composition}")
         axis.set_xlabel(r"$\Delta$, кг/м³")
         axis.set_ylabel(r"$\omega/q$")
+        axis.xaxis.set_major_locator(MultipleLocator(ZB5_GRAPH_DELTA_TICK_KG_M3))
+        axis.yaxis.set_major_locator(MultipleLocator(ZB5_GRAPH_OMEGA_OVER_Q_TICK))
         axis.grid(True, linestyle=":", alpha=0.5)
         figure.colorbar(artist, ax=axis, label=r"$|Z_{B5}|$")
         axis.legend(loc="best")
@@ -1798,6 +1803,11 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
         "Сетка Z_B5: "
         f"Delta={ZB5_DELTA_MIN_KG_M3:g}...{ZB5_DELTA_MAX_KG_M3:g} кг/м³, "
         f"omega/q={ZB5_OMEGA_OVER_Q_MIN:g}...{ZB5_OMEGA_OVER_Q_MAX:g}"
+    )
+    print(
+        "Деления карт Z_B5: "
+        f"Delta={ZB5_GRAPH_DELTA_TICK_KG_M3:g} кг/м³, "
+        f"omega/q={ZB5_GRAPH_OMEGA_OVER_Q_TICK:g}"
     )
     print(
         f"Screening: top-{args.screen_top_n}; fast singles={args.single_fast_limit}; "
