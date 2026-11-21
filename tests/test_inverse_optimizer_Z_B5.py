@@ -32,26 +32,17 @@ from inverse_problem import MixturePoint
 def fake_zb5_point(job: ZB5Job) -> MixturePoint:
     """Дешёвая синтетическая точка с известным J_T_length=0.2."""
     fractions = job.fractions
-    lengths = (6.0, 5.5, 5.25, 5.0, 4.5, 4.0)
-    j_t_length = max(abs((length - lengths[3]) / lengths[3]) for length in lengths)
+    lengths = (6.0, 5.0, 4.0)
+    j_t_length = max(abs((length - lengths[1]) / lengths[1]) for length in lengths)
     metrics = {
         "v_mz_minus50_m_s": 700.0,
-        "v_mz_minus25_m_s": 700.0,
-        "v_mz_zero_m_s": 700.0,
         "v_mz_plus20_m_s": 700.0,
-        "v_mz_plus35_m_s": 700.0,
         "v_mz_plus50_m_s": 700.0,
         "l_m_minus50_m": lengths[0],
-        "l_m_minus25_m": lengths[1],
-        "l_m_zero_m": lengths[2],
-        "l_m_plus20_m": lengths[3],
-        "l_m_plus35_m": lengths[4],
-        "l_m_plus50_m": lengths[5],
+        "l_m_plus20_m": lengths[1],
+        "l_m_plus50_m": lengths[2],
         "p_m_max_minus50_mpa": 200.0,
-        "p_m_max_minus25_mpa": 200.0,
-        "p_m_max_zero_mpa": 200.0,
         "p_m_max_plus20_mpa": 210.0,
-        "p_m_max_plus35_mpa": 220.0,
         "p_m_max_plus50_mpa": 220.0,
         "p_muzzle_plus50_mpa": 50.0,
         "eta_e_plus20": 0.3,
@@ -106,14 +97,14 @@ class ZB5OptimizerTests(unittest.TestCase):
             )
         self.assertEqual(len(result.single_results), 3)
         self.assertTrue(all(result_item.powder_names for result_item in result.single_results))
-        self.assertEqual(result.config.delta_values[0], 25.0)
-        self.assertEqual(result.config.delta_values[-1], 325.0)
-        self.assertEqual(len(result.config.delta_values), 13)
-        self.assertEqual(result.config.charge_ratio_values[0], 0.25)
-        self.assertEqual(result.config.charge_ratio_values[-1], 0.70)
-        self.assertEqual(len(result.config.charge_ratio_values), 19)
-        self.assertEqual((ZB5_DELTA_MIN_KG_M3, ZB5_DELTA_MAX_KG_M3), (25.0, 325.0))
-        self.assertEqual((ZB5_OMEGA_OVER_Q_MIN, ZB5_OMEGA_OVER_Q_MAX), (0.25, 0.70))
+        self.assertEqual(result.config.delta_values[0], 200.0)
+        self.assertEqual(result.config.delta_values[-1], 850.0)
+        self.assertEqual(len(result.config.delta_values), 27)
+        self.assertEqual(result.config.charge_ratio_values[0], 0.075)
+        self.assertEqual(result.config.charge_ratio_values[-1], 0.425)
+        self.assertEqual(len(result.config.charge_ratio_values), 15)
+        self.assertEqual((ZB5_DELTA_MIN_KG_M3, ZB5_DELTA_MAX_KG_M3), (200.0, 850.0))
+        self.assertEqual((ZB5_OMEGA_OVER_Q_MIN, ZB5_OMEGA_OVER_Q_MAX), (0.075, 0.425))
         self.assertEqual(ZB5_GRAPH_DELTA_TICK_KG_M3, 50.0)
         self.assertEqual(ZB5_GRAPH_OMEGA_OVER_Q_TICK, 0.05)
         self.assertEqual(config.delta_values[0], 200.0)
@@ -156,7 +147,7 @@ class ZB5OptimizerTests(unittest.TestCase):
         self.assertIn("l_m −50, м", table)
         self.assertIn("J_T^(L)", table)
 
-    def test_length_criterion_uses_all_six_temperatures(self) -> None:
+    def test_length_criterion_uses_three_temperatures(self) -> None:
         job = ZB5Job(
             component_names=("A", "B"),
             fractions=(0.5, 0.5),
@@ -170,10 +161,7 @@ class ZB5OptimizerTests(unittest.TestCase):
         )
         lengths = {
             -50.0: 6.0,
-            -25.0: 4.0,
-            0.0: 5.0,
             20.0: 5.0,
-            35.0: 5.0,
             50.0: 6.0,
         }
 
@@ -199,7 +187,6 @@ class ZB5OptimizerTests(unittest.TestCase):
 
         self.assertEqual(run_case.call_count, len(ZB5_TEMPERATURES_C))
         self.assertAlmostEqual(point.metrics[ZB5_CRITERION_NAME], 0.2)
-        self.assertAlmostEqual(point.metrics["relative_l_m_deviation_minus25"], 0.2)
         self.assertAlmostEqual(point.metrics["relative_l_m_deviation_plus50"], 0.2)
         row = point.to_row()
         self.assertAlmostEqual(row[ZB5_CRITERION_NAME], 0.2)

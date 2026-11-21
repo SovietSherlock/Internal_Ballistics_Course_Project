@@ -6,8 +6,8 @@
 
 ``J_T_length = max_T |(l_m(T) - l_m(+20)) / l_m(+20)|``.
 
-Для каждой точки выполняются независимые прямые расчёты при −50, −25, 0, +20,
-+35 и +50 °C. Имя модуля и каталога ``Z_B5`` сохранено для совместимости.
+Для каждой точки выполняются независимые прямые расчёты при −50, +20 и +50 °C.
+Имя модуля и каталога ``Z_B5`` сохранено для совместимости.
 """
 
 from __future__ import annotations
@@ -75,21 +75,19 @@ from inverse_optimizer import (
 
 
 ZB5_RESULTS_ROOT = PROJECT_ROOT / "Results" / "Inverse problem" / "Z_B5"
-ZB5_TEMPERATURES_C = (-50.0, -25.0, 0.0, 20.0, 35.0, 50.0)
+ZB5_TEMPERATURES_C = (-50.0, 20.0, 50.0)
 ZB5_TEMPERATURES_K = tuple(value + 273.15 for value in ZB5_TEMPERATURES_C)
-ZB5_STAGE_NAMES = ("minus50", "minus25", "zero", "plus20", "plus35", "plus50")
+ZB5_STAGE_NAMES = ("minus50", "plus20", "plus50")
 ZB5_REFERENCE_STAGE = "plus20"
 ZB5_CRITERION_NAME = "J_T_length"
 ZB5_CRITERION_FORMULA = "max_T |(l_m(T) - l_m(+20)) / l_m(+20)|"
 
-# Диапазоны обратной задачи Z_B5 намеренно отделены от диапазонов W_pm.
-# Шаги остаются прежними, а диапазон Delta смещён вниз, чтобы проверить
-# найденные на прежней левой границе решения в расширенной области параметров.
-ZB5_DELTA_MIN_KG_M3 = 25.0
-ZB5_DELTA_MAX_KG_M3 = 325.0
+# Диапазоны Z_B5 синхронизированы с обычной обратной задачей W_pm.
+ZB5_DELTA_MIN_KG_M3 = 200.0
+ZB5_DELTA_MAX_KG_M3 = 850.0
 ZB5_DELTA_STEP_KG_M3 = 25.0
-ZB5_OMEGA_OVER_Q_MIN = 0.25
-ZB5_OMEGA_OVER_Q_MAX = 0.70
+ZB5_OMEGA_OVER_Q_MIN = 0.075
+ZB5_OMEGA_OVER_Q_MAX = 0.425
 ZB5_OMEGA_OVER_Q_STEP = 0.025
 ZB5_GRAPH_DELTA_TICK_KG_M3 = 50.0
 ZB5_GRAPH_OMEGA_OVER_Q_TICK = 0.05
@@ -145,7 +143,7 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         dt_s=job.dt_s,
         integration_method=job.integration_method,
         steps_max=job.steps_max,
-        normal_temperature_k=ZB5_TEMPERATURES_K[3],
+        normal_temperature_k=ZB5_TEMPERATURES_K[1],
         hot_temperature_k=ZB5_TEMPERATURES_K[-1],
         label="inverse_Z_B5",
     )
@@ -1557,10 +1555,7 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
                 _format_zb5_number(row.get("p_m_max_plus20_mpa"), ".3f"),
                 _format_zb5_number(row.get("p_m_max_plus50_mpa"), ".3f"),
                 _format_zb5_number(row.get("l_m_minus50_m"), ".3f"),
-                _format_zb5_number(row.get("l_m_minus25_m"), ".3f"),
-                _format_zb5_number(row.get("l_m_zero_m"), ".3f"),
                 _format_zb5_number(row.get("l_m_plus20_m"), ".3f"),
-                _format_zb5_number(row.get("l_m_plus35_m"), ".3f"),
                 _format_zb5_number(row.get("l_m_plus50_m"), ".3f"),
                 _format_zb5_number(row.get(ZB5_CRITERION_NAME), ".6g"),
                 "да" if row.get("selected_feasible") else "нет",
@@ -1573,10 +1568,7 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
         "p_m_max +20, МПа",
         "p_m_max +50, МПа",
         "l_m −50, м",
-        "l_m −25, м",
-        "l_m 0, м",
         "l_m +20, м",
-        "l_m +35, м",
         "l_m +50, м",
         "J_T^(L)",
         "Допустимо",
@@ -1859,7 +1851,7 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     )
     print("Сценарий: обратная оптимизация по критерию температурной независимости")
     print(f"Критерий: {ZB5_CRITERION_NAME}=max_T |(l_m(T)-l_m(+20))/l_m(+20)|; минимум")
-    print("Температуры: -50 °C / -25 °C / 0 °C / +20 °C / +35 °C / +50 °C")
+    print("Температуры: -50 °C / +20 °C / +50 °C")
     print(
         "Сетка температурного критерия: "
         f"Delta={ZB5_DELTA_MIN_KG_M3:g}...{ZB5_DELTA_MAX_KG_M3:g} кг/м³, "
