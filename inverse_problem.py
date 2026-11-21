@@ -516,7 +516,10 @@ def evaluate_composition(
         "target_minus50": cold_case["target_reached"],
         "target_plus20": normal_case["target_reached"],
         "target_plus50": hot_case["target_reached"],
-        "pressure": all(pressure_flags.values()),
+        # Ограничение среднего баллистического давления из методики относится
+        # к нормальным условиям выстрела (+20 °C). Остальные температурные
+        # значения сохраняются отдельными диагностическими флагами.
+        "pressure": pressure_flags["plus20"],
         "pressure_minus50": pressure_flags["minus50"],
         "pressure_plus20": pressure_flags["plus20"],
         "pressure_plus50": pressure_flags["plus50"],
@@ -528,13 +531,10 @@ def evaluate_composition(
         "burn_position": eta is not None and eta <= experiment.max_burn_position_ratio,
     }
     margins = {
+        # Общий запас по ограничению относится к нормальному режиму.
         "pressure_mpa": (
-            min(
-                experiment.max_pressure_mpa - value
-                for value in pressure_values.values()
-                if value is not None
-            )
-            if all(value is not None for value in pressure_values.values())
+            experiment.max_pressure_mpa - pressure_values["plus20"]
+            if pressure_values["plus20"] is not None
             else None
         ),
         "pressure_minus50_mpa": (
@@ -576,10 +576,18 @@ def evaluate_composition(
     if eta is None:
         diagnostics.append("Полное сгорание к моменту достижения цели не определено")
     # Для W_pm достижение целевой скорости по-прежнему требуется в нормальном
-    # и горячем режимах. Холодный расчёт добавлен для трёхтемпературной
-    # проверки давления, но отдельным ограничением по длине W_pm не является.
+    # и горячем режимах. Холодный расчёт нужен для диагностических показателей
+    # и не вводит отдельного ограничения по среднему давлению или длине W_pm.
     feasible = all(
-        value for name, value in flags.items() if name != "target_minus50"
+        flags[name]
+        for name in (
+            "target_plus20",
+            "target_plus50",
+            "pressure",
+            "muzzle_pressure_hot",
+            "length",
+            "burn_position",
+        )
     )
     status = "feasible" if feasible else "infeasible"
     if (
@@ -670,8 +678,10 @@ def determine_thresholds(
     thresholds: list[dict[str, Any]] = []
     critical_flag = {
         "p_max_plus20_mpa": "pressure",
-        "p_m_max_minus50_mpa": "pressure",
-        "p_m_max_plus50_mpa": "pressure",
+        # Давления при крайних температурах остаются показателями анализа,
+        # но не являются отдельными ограничениями допустимости.
+        "p_m_max_minus50_mpa": None,
+        "p_m_max_plus50_mpa": None,
         "p_muzzle_plus50_mpa": "muzzle_pressure_hot",
         "l_m_plus20_m": "length",
         "eta_e_plus20": "burn_position",
@@ -989,9 +999,9 @@ def _save_sensitivity_graphs(
     with plt.rc_context({"font.family": "Times New Roman", "font.size": 10}):
         figure, axes = plt.subplots(2, 3, figsize=(14, 8))
         plots = (
-            ("p_m_max_minus50_mpa", "Максимальное давление, −50 °C, МПа", 350.0),
+            ("p_m_max_minus50_mpa", "Максимальное давление, −50 °C, МПа", None),
             ("p_m_max_plus20_mpa", "Максимальное давление, +20 °C, МПа", 350.0),
-            ("p_m_max_plus50_mpa", "Максимальное давление, +50 °C, МПа", 350.0),
+            ("p_m_max_plus50_mpa", "Максимальное давление, +50 °C, МПа", None),
             ("p_muzzle_plus50_mpa", "Дульное давление при +50 °C, МПа", 100.0),
             ("l_m_plus20_m", "Длина ведущей части, м", 7.62),
             ("eta_e_plus20", "Положение полного сгорания", 0.6),

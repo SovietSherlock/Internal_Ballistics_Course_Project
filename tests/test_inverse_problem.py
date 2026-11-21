@@ -135,7 +135,7 @@ class InverseProblemTests(unittest.TestCase):
             row["p_max_plus20_mpa"],
         )
 
-    def test_pressure_limit_is_checked_at_all_three_temperatures(self) -> None:
+    def test_cold_pressure_is_diagnostic_only(self) -> None:
         experiment = variant17_sensitivity_experiment()
 
         def fake_run_case(experiment, component_names, fractions, temperature_k):
@@ -158,13 +158,43 @@ class InverseProblemTests(unittest.TestCase):
         with patch("inverse_problem._run_case", side_effect=fake_run_case):
             point = evaluate_composition(experiment, ("A", "B"), (0.5, 0.5))
 
-        self.assertFalse(point.feasible)
-        self.assertFalse(point.constraint_flags["pressure"])
+        self.assertTrue(point.feasible)
+        self.assertTrue(point.constraint_flags["pressure"])
         self.assertFalse(point.constraint_flags["pressure_minus50"])
         self.assertTrue(point.constraint_flags["pressure_plus20"])
         self.assertTrue(point.constraint_flags["pressure_plus50"])
         self.assertEqual(point.metrics["p_m_max_minus50_mpa"], 360.0)
         self.assertEqual(point.margins["pressure_minus50_mpa"], -10.0)
+        self.assertEqual(point.margins["pressure_mpa"], 150.0)
+
+    def test_normal_pressure_is_a_feasibility_constraint(self) -> None:
+        experiment = variant17_sensitivity_experiment()
+
+        def fake_run_case(experiment, component_names, fractions, temperature_k):
+            pressure = 360.0 if temperature_k == experiment.normal_temperature_k else 200.0
+            case = {
+                "status": "success",
+                "stop_reason": "v_p",
+                "target_reached": True,
+                "final_velocity_m_s": 700.0,
+                "final_position_m": 4.0,
+                "summary": {
+                    "max_mean_pressure_mpa": pressure,
+                    "muzzle_mean_pressure_mpa": 50.0,
+                    "position_at_full_burn_projectile_m": 1.0,
+                },
+                "diagnostics": [],
+            }
+            return case, None
+
+        with patch("inverse_problem._run_case", side_effect=fake_run_case):
+            point = evaluate_composition(experiment, ("A", "B"), (0.5, 0.5))
+
+        self.assertFalse(point.feasible)
+        self.assertFalse(point.constraint_flags["pressure"])
+        self.assertTrue(point.constraint_flags["pressure_minus50"])
+        self.assertFalse(point.constraint_flags["pressure_plus20"])
+        self.assertTrue(point.constraint_flags["pressure_plus50"])
 
     def test_invalid_fraction_sum_is_rejected(self) -> None:
         experiment = variant17_sensitivity_experiment()

@@ -634,9 +634,7 @@ def _score_point(point: MixturePoint) -> tuple[float, float]:
     violations: list[float] = []
     metrics = point.metrics
     limits = (
-        (metrics.get("p_m_max_minus50_mpa"), MAX_PRESSURE_MPA),
         (metrics.get("p_m_max_plus20_mpa"), MAX_PRESSURE_MPA),
-        (metrics.get("p_m_max_plus50_mpa"), MAX_PRESSURE_MPA),
         (metrics.get("p_muzzle_plus50_mpa"), MAX_HOT_MUZZLE_PRESSURE_MPA),
         (metrics.get("l_m_plus20_m"), MAX_BARREL_LENGTH_M),
         (metrics.get("eta_e_plus20"), MAX_BURN_POSITION_RATIO),

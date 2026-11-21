@@ -98,6 +98,18 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertGreater(infeasible_violation, 0.0)
         self.assertLess(feasible_score, infeasible_score)
 
+    def test_only_normal_mean_pressure_is_scored(self) -> None:
+        point = synthetic_point(0.5, 0.1, True)
+        point.metrics["p_m_max_minus50_mpa"] = 500.0
+        point.metrics["p_m_max_plus50_mpa"] = 500.0
+        score, violation = _score_point(point)
+        self.assertEqual(violation, 0.0)
+        self.assertEqual(score, 0.1)
+
+        point.metrics["p_m_max_plus20_mpa"] = 400.0
+        _, violation = _score_point(point)
+        self.assertGreater(violation, 0.0)
+
     def test_de_is_reproducible_with_fixed_seed(self) -> None:
         def fake_worker(job: InverseJob) -> MixturePoint:
             objective = (

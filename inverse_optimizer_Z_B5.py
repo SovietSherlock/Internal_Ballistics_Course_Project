@@ -79,6 +79,29 @@ ZB5_TEMPERATURES_C = (-50.0, 20.0, 50.0)
 ZB5_TEMPERATURES_K = tuple(value + 273.15 for value in ZB5_TEMPERATURES_C)
 ZB5_STAGE_NAMES = ("minus50", "plus20", "plus50")
 
+# Диапазоны обратной задачи Z_B5 намеренно отделены от диапазонов W_pm.
+# Шаги остаются прежними, но новый диапазон позволяет проверить найденные
+# на границах решения в расширенной области параметров.
+ZB5_DELTA_MIN_KG_M3 = 50.0
+ZB5_DELTA_MAX_KG_M3 = 400.0
+ZB5_DELTA_STEP_KG_M3 = 25.0
+ZB5_OMEGA_OVER_Q_MIN = 0.25
+ZB5_OMEGA_OVER_Q_MAX = 0.70
+ZB5_OMEGA_OVER_Q_STEP = 0.025
+
+
+def _zb5_grid_config(config: InverseSearchConfig) -> InverseSearchConfig:
+    """Заменить только сетку Delta и omega/q на Z_B5-специфическую."""
+    return replace(
+        config,
+        delta_min_kg_m3=ZB5_DELTA_MIN_KG_M3,
+        delta_max_kg_m3=ZB5_DELTA_MAX_KG_M3,
+        delta_step_kg_m3=ZB5_DELTA_STEP_KG_M3,
+        charge_ratio_min=ZB5_OMEGA_OVER_Q_MIN,
+        charge_ratio_max=ZB5_OMEGA_OVER_Q_MAX,
+        charge_ratio_step=ZB5_OMEGA_OVER_Q_STEP,
+    )
+
 
 @dataclass(frozen=True)
 class ZB5Job:
@@ -179,10 +202,11 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         "target_minus50": bool(cases["minus50"]["target_reached"]),
         "target_plus20": bool(cases["plus20"]["target_reached"]),
         "target_plus50": bool(cases["plus50"]["target_reached"]),
-        "pressure": all(
-            p_m_max[stage] is not None
-            and p_m_max[stage] <= base.max_pressure_mpa
-            for stage in ZB5_STAGE_NAMES
+        # Ограничение 350 МПа относится к нормальным условиям (+20 °C).
+        # Давления при −50 °C и +50 °C сохраняются только для анализа.
+        "pressure": (
+            p_m_max["plus20"] is not None
+            and p_m_max["plus20"] <= base.max_pressure_mpa
         ),
         "pressure_minus50": (
             p_m_max["minus50"] is not None
@@ -211,7 +235,19 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         diagnostics.extend(cases[stage].get("diagnostics", []))
     if z_b5 is None:
         diagnostics.append("Коэффициент Z_B5 не определён из-за отсутствия длины ствола")
-    feasible = all(flags.values())
+    feasible = all(
+        flags[name]
+        for name in (
+            "target_minus50",
+            "target_plus20",
+            "target_plus50",
+            "pressure",
+            "muzzle_pressure_hot",
+            "length",
+            "burn_position",
+            "z_b5_defined",
+        )
+    )
     status = "feasible" if feasible else "infeasible"
     if any(cases[stage]["status"] != "success" for stage in ZB5_STAGE_NAMES):
         status = "calculation_error"
@@ -235,13 +271,10 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         "p_max_plus20_mpa": p_m_max["plus20"],
     }
     margins = {
+        # Общий запас по ограничению относится к нормальному режиму.
         "pressure_mpa": (
-            min(
-                base.max_pressure_mpa - p_m_max[stage]
-                for stage in ZB5_STAGE_NAMES
-                if p_m_max[stage] is not None
-            )
-            if all(p_m_max[stage] is not None for stage in ZB5_STAGE_NAMES)
+            base.max_pressure_mpa - p_m_max["plus20"]
+            if p_m_max["plus20"] is not None
             else None
         ),
         "pressure_minus50_mpa": (
@@ -287,11 +320,7 @@ def _score_zb5_point(point: MixturePoint) -> tuple[float, float]:
     """Рассчитать штрафную функцию для температурной независимости."""
     violations: list[float] = []
     metrics = point.metrics
-    for name in (
-        "p_m_max_minus50_mpa",
-        "p_m_max_plus20_mpa",
-        "p_m_max_plus50_mpa",
-    ):
+    for name in ("p_m_max_plus20_mpa",):
         value = metrics.get(name)
         if value is None:
             violations.append(1.0)
@@ -635,6 +664,8 @@ def screen_zb5_powders(
     progress_callback: ProgressCallback | None = None,
 ) -> ZB5ScreeningRun:
     """Выполнить дешёвый screening по критерию Z_B5."""
+    config = _zb5_grid_config(config)
+    config.validate()
     names = _validate_powders(powders)
     if not isinstance(top_n, int) or top_n <= 0:
         raise SensitivityInputError("top_n должен быть положительным целым числом")
@@ -687,6 +718,8 @@ def refine_zb5_single_powders(
     progress_callback: ProgressCallback | None = None,
 ) -> list[ZB5SingleOptimizationResult]:
     """Уточнить чистые пороха на полной сетке Z_B5."""
+    config = _zb5_grid_config(config)
+    config.validate()
     available = tuple(dict.fromkeys(name.strip() for name in all_powders if name.strip()))
     vectors = [
         (float(delta_index), float(ratio_index), 1.0)
@@ -735,6 +768,8 @@ def run_zb5_single_fast_powders(
     progress_callback: ProgressCallback | None = None,
 ) -> list[ZB5OptimizationResult]:
     """Выполнить быстрый DE для выбранных чистых порохов."""
+    config = _zb5_grid_config(config)
+    config.validate()
     names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
     available = tuple(dict.fromkeys(name.strip() for name in all_powders if name.strip()))
     if not names or len(available) < 2:
@@ -813,6 +848,7 @@ def _screen_zb5_compositions(
 ) -> list[CompositionScreeningResult]:
     """Проверить пары или тройки на фиксированной грубой Z_B5-сетке."""
     config = config or InverseSearchConfig()
+    config = _zb5_grid_config(config)
     config.validate()
     shared_cache = cache if cache is not None else {}
     shared_cache_lock = cache_lock or threading.Lock()
@@ -921,6 +957,7 @@ def run_zb5_optimization(
 ) -> ZB5OptimizationResult:
     """Запустить DE для фиксированной пары или тройки компонентов."""
     config = config or InverseSearchConfig()
+    config = _zb5_grid_config(config)
     config.validate()
     names = tuple(name.strip() for name in component_names)
     if len(names) not in (2, 3) or len(set(names)) != len(names) or any(not name for name in names):
@@ -1255,6 +1292,7 @@ def run_all_zb5_compositions(
 ) -> ZB5BatchResult:
     """Выполнить иерархический batch Z_B5 для одиночных составов, пар и троек."""
     config = config or InverseSearchConfig()
+    config = _zb5_grid_config(config)
     config.validate()
     for value, label in (
         (screen_top_n, "screen_top_n"),
@@ -1756,6 +1794,11 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     print("Сценарий: обратная оптимизация по критерию Z_B5")
     print("Формула: Z_B5=(l_m_minus50-l_m_plus50)/l_m_plus20; оптимизируется |Z_B5|")
     print("Температуры: -50 °C / +20 °C / +50 °C")
+    print(
+        "Сетка Z_B5: "
+        f"Delta={ZB5_DELTA_MIN_KG_M3:g}...{ZB5_DELTA_MAX_KG_M3:g} кг/м³, "
+        f"omega/q={ZB5_OMEGA_OVER_Q_MIN:g}...{ZB5_OMEGA_OVER_Q_MAX:g}"
+    )
     print(
         f"Screening: top-{args.screen_top_n}; fast singles={args.single_fast_limit}; "
         f"pair ranked/random={args.pair_screen_ranked_limit}/{args.pair_screen_random_limit}; "

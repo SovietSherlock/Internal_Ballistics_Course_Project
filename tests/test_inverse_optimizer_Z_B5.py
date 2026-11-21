@@ -12,6 +12,7 @@ from inverse_optimizer import InverseSearchConfig
 from inverse_optimizer_Z_B5 import (
     ZB5Job,
     _evaluate_zb5_job,
+    _score_zb5_point,
     format_zb5_summary_table,
     run_all_zb5_compositions,
     save_zb5_batch,
@@ -86,6 +87,16 @@ class ZB5OptimizerTests(unittest.TestCase):
             )
         self.assertEqual(len(result.single_results), 3)
         self.assertTrue(all(result_item.powder_names for result_item in result.single_results))
+        self.assertEqual(result.config.delta_values[0], 50.0)
+        self.assertEqual(result.config.delta_values[-1], 400.0)
+        self.assertEqual(len(result.config.delta_values), 15)
+        self.assertEqual(result.config.charge_ratio_values[0], 0.25)
+        self.assertEqual(result.config.charge_ratio_values[-1], 0.70)
+        self.assertEqual(len(result.config.charge_ratio_values), 19)
+        self.assertEqual(config.delta_values[0], 200.0)
+        self.assertEqual(config.delta_values[-1], 850.0)
+        self.assertEqual(config.charge_ratio_values[0], 0.15)
+        self.assertEqual(config.charge_ratio_values[-1], 0.50)
         self.assertTrue(
             all(
                 abs((result_item.best_evaluation.fractions or result_item.best_evaluation.point.fractions)[0] - 1.0)
@@ -122,7 +133,7 @@ class ZB5OptimizerTests(unittest.TestCase):
         self.assertIn("l_m −50, м", table)
         self.assertIn("Z_B5", table)
 
-    def test_pressure_limit_is_checked_at_all_zb5_temperatures(self) -> None:
+    def test_cold_pressure_is_diagnostic_only_for_zb5(self) -> None:
         config = InverseSearchConfig(workers=1, population_size=4, generations=1)
         job = ZB5Job(
             component_names=("A", "B"),
@@ -156,13 +167,76 @@ class ZB5OptimizerTests(unittest.TestCase):
         with patch("inverse_optimizer_Z_B5._run_case", side_effect=fake_run_case):
             point = _evaluate_zb5_job(job)
 
-        self.assertFalse(point.feasible)
-        self.assertFalse(point.constraint_flags["pressure"])
+        self.assertTrue(point.feasible)
+        self.assertTrue(point.constraint_flags["pressure"])
         self.assertFalse(point.constraint_flags["pressure_minus50"])
         self.assertTrue(point.constraint_flags["pressure_plus20"])
         self.assertTrue(point.constraint_flags["pressure_plus50"])
         self.assertEqual(point.metrics["p_m_max_minus50_mpa"], 360.0)
         self.assertEqual(point.margins["pressure_minus50_mpa"], -10.0)
+
+    def test_normal_pressure_is_a_zb5_feasibility_constraint(self) -> None:
+        job = ZB5Job(
+            component_names=("A", "B"),
+            fractions=(0.5, 0.5),
+            delta_kg_m3=200.0,
+            charge_ratio=0.4,
+            n_cells=4,
+            cfl=0.9,
+            dt_s=1e-6,
+            integration_method="rk4",
+            steps_max=100,
+        )
+
+        def fake_run_case(experiment, component_names, fractions, temperature_k):
+            pressure = 360.0 if math.isclose(temperature_k, 293.15) else 200.0
+            case = {
+                "status": "success",
+                "stop_reason": "v_p",
+                "target_reached": True,
+                "final_velocity_m_s": 700.0,
+                "final_position_m": 4.0,
+                "summary": {
+                    "max_mean_pressure_mpa": pressure,
+                    "muzzle_mean_pressure_mpa": 50.0,
+                    "position_at_full_burn_projectile_m": 1.0,
+                },
+                "diagnostics": [],
+            }
+            return case, None
+
+        with patch("inverse_optimizer_Z_B5._run_case", side_effect=fake_run_case):
+            point = _evaluate_zb5_job(job)
+
+        self.assertFalse(point.feasible)
+        self.assertFalse(point.constraint_flags["pressure"])
+        self.assertTrue(point.constraint_flags["pressure_minus50"])
+        self.assertFalse(point.constraint_flags["pressure_plus20"])
+        self.assertTrue(point.constraint_flags["pressure_plus50"])
+        self.assertEqual(point.margins["pressure_mpa"], -10.0)
+
+    def test_only_normal_mean_pressure_is_scored_for_zb5(self) -> None:
+        job = ZB5Job(
+            component_names=("A", "B"),
+            fractions=(0.5, 0.5),
+            delta_kg_m3=200.0,
+            charge_ratio=0.4,
+            n_cells=4,
+            cfl=0.9,
+            dt_s=1e-6,
+            integration_method="rk4",
+            steps_max=100,
+        )
+        point = fake_zb5_point(job)
+        point.metrics["p_m_max_minus50_mpa"] = 500.0
+        point.metrics["p_m_max_plus50_mpa"] = 500.0
+        score, violation = _score_zb5_point(point)
+        self.assertAlmostEqual(score, 0.4)
+        self.assertEqual(violation, 0.0)
+
+        point.metrics["p_m_max_plus20_mpa"] = 400.0
+        _, violation = _score_zb5_point(point)
+        self.assertGreater(violation, 0.0)
 
     def test_zb5_is_undefined_when_target_speed_is_not_reached(self) -> None:
         job = ZB5Job(
