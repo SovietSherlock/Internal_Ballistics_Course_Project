@@ -80,16 +80,16 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertEqual(config.delta_values[0], 200.0)
         self.assertEqual(config.delta_values[-1], 850.0)
         self.assertEqual(len(config.delta_values), 27)
-        self.assertEqual(config.charge_ratio_values[0], 0.15)
-        self.assertEqual(config.charge_ratio_values[-1], 0.50)
+        self.assertEqual(config.charge_ratio_values[0], 0.075)
+        self.assertEqual(config.charge_ratio_values[-1], 0.425)
         self.assertEqual(len(config.charge_ratio_values), 15)
         self.assertEqual(config.temperatures_k, (223.15, 293.15, 323.15))
         config.validate()
 
     def test_discrete_vector_decoding_and_alpha_rounding(self) -> None:
         config = InverseSearchConfig()
-        self.assertEqual(_decode_vector((0.1, 0.2, 0.123), config), (200.0, 0.15, 0.124))
-        self.assertEqual(_decode_vector((99.0, 99.0, 2.0), config), (850.0, 0.5, 1.0))
+        self.assertEqual(_decode_vector((0.1, 0.2, 0.123), config), (200.0, 0.075, 0.124))
+        self.assertEqual(_decode_vector((99.0, 99.0, 2.0), config), (850.0, 0.425, 1.0))
 
     def test_feasible_solution_beats_infeasible_solution(self) -> None:
         feasible_score, feasible_violation = _score_point(synthetic_point(0.5, 0.1, True))
@@ -278,7 +278,7 @@ class InverseOptimizerTests(unittest.TestCase):
 
         config = InverseSearchConfig(workers=1, population_size=4, generations=2)
         delta, ratio, fractions = _decode_triplet_vector((0.0, 0.0, 0.2, 0.3), config)
-        self.assertEqual((delta, ratio), (200.0, 0.15))
+        self.assertEqual((delta, ratio), (200.0, 0.075))
         self.assertAlmostEqual(sum(fractions), 1.0)
         self.assertEqual(len(fractions), 3)
         with patch("inverse_optimizer._evaluate_inverse_job", side_effect=fake_worker):

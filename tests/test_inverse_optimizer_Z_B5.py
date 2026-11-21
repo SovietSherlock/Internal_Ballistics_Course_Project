@@ -95,8 +95,8 @@ class ZB5OptimizerTests(unittest.TestCase):
         self.assertEqual(len(result.config.charge_ratio_values), 19)
         self.assertEqual(config.delta_values[0], 200.0)
         self.assertEqual(config.delta_values[-1], 850.0)
-        self.assertEqual(config.charge_ratio_values[0], 0.15)
-        self.assertEqual(config.charge_ratio_values[-1], 0.50)
+        self.assertEqual(config.charge_ratio_values[0], 0.075)
+        self.assertEqual(config.charge_ratio_values[-1], 0.425)
         self.assertTrue(
             all(
                 abs((result_item.best_evaluation.fractions or result_item.best_evaluation.point.fractions)[0] - 1.0)
