@@ -279,6 +279,28 @@ class MixturePoint:
             row[f"alpha_{index}"] = fraction
             row[f"mass_percent_{index}"] = 100.0 * fraction
             row[f"omega_{index}_kg"] = mass
+        # Дополнительные температурные показатели оптимизатора Z_B5. Они
+        # добавляются условно, поэтому обычные W_pm-таблицы не получают
+        # пустые столбцы для неиспользуемых температурных режимов.
+        for stage in ("minus50", "minus25", "zero", "plus20", "plus35", "plus50"):
+            for prefix, suffix in (
+                ("v_mz", "_m_s"),
+                ("l_m", "_m"),
+                ("p_m_max", "_mpa"),
+                ("relative_l_m_deviation", ""),
+            ):
+                key = f"{prefix}_{stage}{suffix}"
+                if key in self.metrics:
+                    row[key] = self.metrics[key]
+            target_key = f"target_{stage}"
+            if target_key in self.constraint_flags:
+                row[f"target_reached_{stage}"] = self.constraint_flags[target_key]
+            margin_key = f"pressure_margin_{stage}_mpa"
+            if margin_key in self.margins:
+                row[margin_key] = self.margins[margin_key]
+        for key in ("J_T_length", "abs_J_T_length"):
+            if key in self.metrics:
+                row[key] = self.metrics[key]
         return row
 
 

@@ -1,13 +1,13 @@
-"""Обратная оптимизация по критерию температурной независимости ``Z_B5``.
+"""Обратная оптимизация по критерию температурной независимости.
 
 Модуль намеренно отделён от ``inverse_optimizer.py``. Обычная обратная задача
-минимизирует ``W_pm``, а этот запуск минимизирует модуль безразмерного
-критерия:
+минимизирует ``W_pm``, а этот запуск минимизирует максимальное относительное
+отклонение требуемой длины ствола от режима ``+20 °C``:
 
-``Z_B5 = (l_m_minus50 - l_m_plus50) / l_m_plus20``.
+``J_T_length = max_T |(l_m(T) - l_m(+20)) / l_m(+20)|``.
 
-Для каждой точки выполняются три независимых прямых расчёта при −50, +20 и
-+50 °C. Результаты сохраняются в ``Results/Inverse problem/Z_B5``.
+Для каждой точки выполняются независимые прямые расчёты при −50, −25, 0, +20,
++35 и +50 °C. Имя модуля и каталога ``Z_B5`` сохранено для совместимости.
 """
 
 from __future__ import annotations
@@ -75,9 +75,12 @@ from inverse_optimizer import (
 
 
 ZB5_RESULTS_ROOT = PROJECT_ROOT / "Results" / "Inverse problem" / "Z_B5"
-ZB5_TEMPERATURES_C = (-50.0, 20.0, 50.0)
+ZB5_TEMPERATURES_C = (-50.0, -25.0, 0.0, 20.0, 35.0, 50.0)
 ZB5_TEMPERATURES_K = tuple(value + 273.15 for value in ZB5_TEMPERATURES_C)
-ZB5_STAGE_NAMES = ("minus50", "plus20", "plus50")
+ZB5_STAGE_NAMES = ("minus50", "minus25", "zero", "plus20", "plus35", "plus50")
+ZB5_REFERENCE_STAGE = "plus20"
+ZB5_CRITERION_NAME = "J_T_length"
+ZB5_CRITERION_FORMULA = "max_T |(l_m(T) - l_m(+20)) / l_m(+20)|"
 
 # Диапазоны обратной задачи Z_B5 намеренно отделены от диапазонов W_pm.
 # Шаги остаются прежними, а диапазон Delta смещён вниз, чтобы проверить
@@ -107,7 +110,7 @@ def _zb5_grid_config(config: InverseSearchConfig) -> InverseSearchConfig:
 
 @dataclass(frozen=True)
 class ZB5Job:
-    """Сериализуемое задание трёхтемпературного прямого расчёта."""
+    """Сериализуемое задание многотемпературного прямого расчёта."""
 
     component_names: tuple[str, ...]
     fractions: tuple[float, ...]
@@ -133,7 +136,7 @@ def _temperature_experiment(
 
 
 def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
-    """Рассчитать одну точку состава при трёх температурах."""
+    """Рассчитать одну точку состава на температурной сетке критерия."""
     base = MixtureSensitivityExperiment(
         delta_kg_m3=job.delta_kg_m3,
         charge_ratio=job.charge_ratio,
@@ -142,8 +145,8 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         dt_s=job.dt_s,
         integration_method=job.integration_method,
         steps_max=job.steps_max,
-        normal_temperature_k=ZB5_TEMPERATURES_K[1],
-        hot_temperature_k=ZB5_TEMPERATURES_K[2],
+        normal_temperature_k=ZB5_TEMPERATURES_K[3],
+        hot_temperature_k=ZB5_TEMPERATURES_K[-1],
         label="inverse_Z_B5",
     )
     cases = {
@@ -165,26 +168,43 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         stage: cases[stage].get("final_velocity_m_s")
         for stage in ZB5_STAGE_NAMES
     }
-    l_minus50 = lengths["minus50"]
     l_plus20 = lengths["plus20"]
-    l_plus50 = lengths["plus50"]
     all_targets_reached = all(
         cases[stage]["target_reached"] for stage in ZB5_STAGE_NAMES
     )
-    z_b5 = (
-        (l_minus50 - l_plus50) / l_plus20
-        if all_targets_reached
-        and l_minus50 is not None
-        and l_plus20 not in (None, 0)
-        and l_plus50 is not None
-        else None
-    )
-    burn_position = summaries["plus20"].get("position_at_full_burn_projectile_m")
-    eta_e = burn_position / l_plus20 if burn_position is not None and l_plus20 else None
     p_m_max = {
         stage: summaries[stage].get("max_mean_pressure_mpa")
         for stage in ZB5_STAGE_NAMES
     }
+    lengths_defined = all(
+        value is not None and math.isfinite(float(value))
+        for value in lengths.values()
+    )
+    j_t_length = (
+        max(
+            abs((float(lengths[stage]) - float(l_plus20)) / float(l_plus20))
+            for stage in ZB5_STAGE_NAMES
+        )
+        if all_targets_reached
+        and lengths_defined
+        and l_plus20 is not None
+        and math.isfinite(float(l_plus20))
+        and float(l_plus20) != 0.0
+        else None
+    )
+    relative_length_deviations = {
+        stage: (
+            abs((float(lengths[stage]) - float(l_plus20)) / float(l_plus20))
+            if lengths_defined
+            and l_plus20 is not None
+            and math.isfinite(float(l_plus20))
+            and float(l_plus20) != 0.0
+            else None
+        )
+        for stage in ZB5_STAGE_NAMES
+    }
+    burn_position = summaries["plus20"].get("position_at_full_burn_projectile_m")
+    eta_e = burn_position / l_plus20 if burn_position is not None and l_plus20 else None
     p_muzzle_plus50 = (
         summaries["plus50"].get("muzzle_mean_pressure_mpa")
         if cases["plus50"]["target_reached"]
@@ -201,11 +221,8 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
     )
 
     flags = {
-        "target_minus50": bool(cases["minus50"]["target_reached"]),
-        "target_plus20": bool(cases["plus20"]["target_reached"]),
-        "target_plus50": bool(cases["plus50"]["target_reached"]),
         # Ограничение 350 МПа относится к нормальным условиям (+20 °C).
-        # Давления при −50 °C и +50 °C сохраняются только для анализа.
+        # Давления на остальных температурах сохраняются только для анализа.
         "pressure": (
             p_m_max["plus20"] is not None
             and p_m_max["plus20"] <= base.max_pressure_mpa
@@ -228,26 +245,39 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         ),
         "length": l_plus20 is not None and l_plus20 <= base.max_barrel_length_m,
         "burn_position": eta_e is not None and eta_e <= base.max_burn_position_ratio,
-        "z_b5_defined": z_b5 is not None and math.isfinite(z_b5),
+        "j_t_length_defined": (
+            j_t_length is not None and math.isfinite(j_t_length)
+        ),
     }
+    for stage in ZB5_STAGE_NAMES:
+        flags[f"target_{stage}"] = bool(cases[stage]["target_reached"])
+        flags[f"pressure_{stage}"] = (
+            p_m_max[stage] is not None and p_m_max[stage] <= base.max_pressure_mpa
+        )
+    # Числовые алиасы и этот флаг сохранены для внешних потребителей старого
+    # модуля; оптимизируется только J_T_length.
+    flags["z_b5_defined"] = flags["j_t_length_defined"]
     diagnostics: list[str] = []
     for stage in ZB5_STAGE_NAMES:
         if not cases[stage]["target_reached"]:
             diagnostics.append(f"Температура {stage}: целевая скорость не достигнута в стволе")
         diagnostics.extend(cases[stage].get("diagnostics", []))
-    if z_b5 is None:
-        diagnostics.append("Коэффициент Z_B5 не определён из-за отсутствия длины ствола")
+    if j_t_length is None:
+        diagnostics.append(
+            "Критерий J_T_length не определён из-за отсутствия длины ствола"
+        )
+    required_target_flags = [f"target_{stage}" for stage in ZB5_STAGE_NAMES]
     feasible = all(
         flags[name]
+        for name in required_target_flags
+    ) and all(
+        flags[name]
         for name in (
-            "target_minus50",
-            "target_plus20",
-            "target_plus50",
             "pressure",
             "muzzle_pressure_hot",
             "length",
             "burn_position",
-            "z_b5_defined",
+            "j_t_length_defined",
         )
     )
     status = "feasible" if feasible else "infeasible"
@@ -255,19 +285,27 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         status = "calculation_error"
 
     metrics: dict[str, float | None] = {
-        "v_mz_minus50_m_s": velocities["minus50"],
-        "v_mz_plus20_m_s": velocities["plus20"],
-        "v_mz_plus50_m_s": velocities["plus50"],
-        "l_m_minus50_m": l_minus50,
-        "l_m_plus20_m": l_plus20,
-        "l_m_plus50_m": l_plus50,
-        "p_m_max_minus50_mpa": p_m_max["minus50"],
-        "p_m_max_plus20_mpa": p_m_max["plus20"],
-        "p_m_max_plus50_mpa": p_m_max["plus50"],
+        **{
+            f"v_mz_{stage}_m_s": velocities[stage]
+            for stage in ZB5_STAGE_NAMES
+        },
+        **{f"l_m_{stage}_m": lengths[stage] for stage in ZB5_STAGE_NAMES},
+        **{
+            f"p_m_max_{stage}_mpa": p_m_max[stage]
+            for stage in ZB5_STAGE_NAMES
+        },
+        **{
+            f"relative_l_m_deviation_{stage}": relative_length_deviations[stage]
+            for stage in ZB5_STAGE_NAMES
+        },
         "p_muzzle_plus50_mpa": p_muzzle_plus50,
         "eta_e_plus20": eta_e,
-        "Z_B5": z_b5,
-        "abs_Z_B5": abs(z_b5) if z_b5 is not None else None,
+        ZB5_CRITERION_NAME: j_t_length,
+        "abs_J_T_length": j_t_length,
+        # Старые имена метрик оставлены только как числовые алиасы нового
+        # критерия, чтобы не ломать внешние скрипты, читавшие Z_B5-таблицы.
+        "Z_B5": j_t_length,
+        "abs_Z_B5": j_t_length,
         "W_pm_plus20_m3": W_pm,
         # Совместимые имена с обычными таблицами W_pm.
         "p_max_plus20_mpa": p_m_max["plus20"],
@@ -279,6 +317,15 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
             if p_m_max["plus20"] is not None
             else None
         ),
+        **{
+            f"pressure_margin_{stage}_mpa": (
+                base.max_pressure_mpa - p_m_max[stage]
+                if p_m_max[stage] is not None
+                else None
+            )
+            for stage in ZB5_STAGE_NAMES
+        },
+        # Совместимые имена запасов для трёх прежних температурных колонок.
         "pressure_minus50_mpa": (
             base.max_pressure_mpa - p_m_max["minus50"]
             if p_m_max["minus50"] is not None
@@ -336,11 +383,17 @@ def _score_zb5_point(point: MixturePoint) -> tuple[float, float]:
         violations.append(1.0)
     if metrics.get("eta_e_plus20") is None:
         violations.append(1.0)
-    for name in ("target_minus50", "target_plus20", "target_plus50", "z_b5_defined"):
-        if not point.constraint_flags.get(name, False):
+    target_names = [f"target_{stage}" for stage in ZB5_STAGE_NAMES]
+    target_names.extend(("target_minus50", "target_plus20", "target_plus50"))
+    for name in (*target_names, "j_t_length_defined", "z_b5_defined"):
+        if name in point.constraint_flags and not point.constraint_flags[name]:
             violations.append(1.0)
     violation = sum(value * value for value in violations)
-    criterion = metrics.get("abs_Z_B5")
+    criterion = metrics.get(ZB5_CRITERION_NAME)
+    if criterion is None:
+        criterion = metrics.get("abs_J_T_length")
+    if criterion is None:
+        criterion = metrics.get("abs_Z_B5")
     criterion_value = float(criterion) if criterion is not None else 0.0
     if point.feasible:
         return criterion_value, violation
@@ -701,7 +754,7 @@ def screen_zb5_powders(
             {
                 "powder": name,
                 "best_score": best.score,
-                "best_z_b5": best.point.metrics.get("Z_B5"),
+                "best_j_t_length": best.point.metrics.get(ZB5_CRITERION_NAME),
             },
         )
     results.sort(key=lambda item: (item.best_evaluation.score, item.powder_name))
@@ -754,7 +807,11 @@ def refine_zb5_single_powders(
             "zb5_single",
             len(results),
             len(powders),
-            {"powder": name, "best_score": best.score, "best_z_b5": best.point.metrics.get("Z_B5")},
+            {
+                "powder": name,
+                "best_score": best.score,
+                "best_j_t_length": best.point.metrics.get(ZB5_CRITERION_NAME),
+            },
         )
     return results
 
@@ -831,7 +888,7 @@ def _run_zb5_composition_stage(
                 {
                     "components": normalized[index],
                     "best_score": best.score,
-                    "best_z_b5": best.point.metrics.get("Z_B5"),
+                    "best_j_t_length": best.point.metrics.get(ZB5_CRITERION_NAME),
                 },
             )
     return [result for result in results if result is not None]
@@ -1055,11 +1112,13 @@ def run_zb5_optimization(
                 {
                     "generation": generation,
                     "global_best_score": global_best.score,
-                    "best_Z_B5": global_best.point.metrics.get("Z_B5"),
-                    "best_abs_Z_B5": global_best.point.metrics.get("abs_Z_B5"),
-                    "best_l_m_minus50_m": global_best.point.metrics.get("l_m_minus50_m"),
-                    "best_l_m_plus20_m": global_best.point.metrics.get("l_m_plus20_m"),
-                    "best_l_m_plus50_m": global_best.point.metrics.get("l_m_plus50_m"),
+                    "best_J_T_length": global_best.point.metrics.get(ZB5_CRITERION_NAME),
+                    **{
+                        f"best_l_m_{stage}_m": global_best.point.metrics.get(
+                            f"l_m_{stage}_m"
+                        )
+                        for stage in ZB5_STAGE_NAMES
+                    },
                     "cache_size": len(shared_cache),
                     "stall_generations": stall,
                 }
@@ -1071,7 +1130,7 @@ def run_zb5_optimization(
                 config.generations,
                 {
                     "best_score": global_best.score,
-                    "best_z_b5": global_best.point.metrics.get("Z_B5"),
+                    "best_j_t_length": global_best.point.metrics.get(ZB5_CRITERION_NAME),
                 },
             )
             if stall >= config.stall_generations:
@@ -1169,8 +1228,7 @@ class ZB5BatchResult:
                         if fraction > 1e-12
                     ),
                     "selected_feasible": evaluation.point.feasible,
-                    "Z_B5": evaluation.point.metrics.get("Z_B5"),
-                    "abs_Z_B5": evaluation.point.metrics.get("abs_Z_B5"),
+                    "J_T_length": evaluation.point.metrics.get(ZB5_CRITERION_NAME),
                 }
             )
             rows.append(row)
@@ -1196,8 +1254,8 @@ class ZB5BatchResult:
                 component_names=names,
             )
         return {
-            "criterion": "Z_B5",
-            "formula": "(l_m_minus50 - l_m_plus50) / l_m_plus20",
+            "criterion": ZB5_CRITERION_NAME,
+            "formula": ZB5_CRITERION_FORMULA,
             "temperatures_C": list(ZB5_TEMPERATURES_C),
             "config": self.config.to_dict(),
             "top_powders": list(self.screening.top_powders),
@@ -1270,7 +1328,7 @@ def _run_zb5_stage(
                 {
                     "components": normalized[index],
                     "best_score": best.score,
-                    "best_z_b5": best.point.metrics.get("Z_B5"),
+                    "best_j_t_length": best.point.metrics.get(ZB5_CRITERION_NAME),
                 },
             )
     return [item for item in results if item is not None]
@@ -1474,9 +1532,9 @@ def _format_zb5_number(value: Any, spec: str = ".6g") -> str:
 
 
 def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
-    """Отформатировать финальную сводку Z_B5 для терминала."""
+    """Отформатировать финальную сводку температурного критерия."""
     if not rows:
-        return "Финальная сводная таблица Z_B5: нет найденных решений."
+        return "Финальная сводная таблица J_T^(L): нет найденных решений."
     labels = {
         "single_component": "Одна компонента",
         "two_component": "Две компоненты",
@@ -1499,10 +1557,12 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
                 _format_zb5_number(row.get("p_m_max_plus20_mpa"), ".3f"),
                 _format_zb5_number(row.get("p_m_max_plus50_mpa"), ".3f"),
                 _format_zb5_number(row.get("l_m_minus50_m"), ".3f"),
+                _format_zb5_number(row.get("l_m_minus25_m"), ".3f"),
+                _format_zb5_number(row.get("l_m_zero_m"), ".3f"),
                 _format_zb5_number(row.get("l_m_plus20_m"), ".3f"),
+                _format_zb5_number(row.get("l_m_plus35_m"), ".3f"),
                 _format_zb5_number(row.get("l_m_plus50_m"), ".3f"),
-                _format_zb5_number(row.get("Z_B5"), ".6g"),
-                _format_zb5_number(row.get("abs_Z_B5"), ".6g"),
+                _format_zb5_number(row.get(ZB5_CRITERION_NAME), ".6g"),
                 "да" if row.get("selected_feasible") else "нет",
             ]
         )
@@ -1513,15 +1573,17 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
         "p_m_max +20, МПа",
         "p_m_max +50, МПа",
         "l_m −50, м",
+        "l_m −25, м",
+        "l_m 0, м",
         "l_m +20, м",
+        "l_m +35, м",
         "l_m +50, м",
-        "Z_B5",
-        "|Z_B5|",
+        "J_T^(L)",
         "Допустимо",
     ]
     widths = [max(len(headers[i]), *(len(row[i]) for row in table)) for i in range(len(headers))]
     separator = "+-" + "-+-".join("-" * width for width in widths) + "-+"
-    lines = ["Финальная сводная таблица Z_B5:", separator]
+    lines = ["Финальная сводная таблица J_T^(L):", separator]
     lines.append("| " + " | ".join(header.ljust(width) for header, width in zip(headers, widths)) + " |")
     lines.append(separator)
     for row in table:
@@ -1560,9 +1622,8 @@ def _build_zb5_map_rows(
         row = item.to_row(names[0], names[1], component_names=names)
         row.update(
             {
-                "criterion": "Z_B5",
-                "criterion_Z_B5": item.point.metrics.get("Z_B5"),
-                "criterion_abs_Z_B5": item.point.metrics.get("abs_Z_B5"),
+                "criterion": ZB5_CRITERION_NAME,
+                "criterion_J_T_length": item.point.metrics.get(ZB5_CRITERION_NAME),
             }
         )
         rows.append(row)
@@ -1603,7 +1664,7 @@ def _save_zb5_maps(
                 "zb5_maps",
                 index,
                 len(selected),
-                {"best_z_b5": evaluation.point.metrics.get("Z_B5")},
+                {"best_j_t_length": evaluation.point.metrics.get(ZB5_CRITERION_NAME)},
             )
     finally:
         if executor is not None:
@@ -1616,16 +1677,16 @@ def _save_zb5_maps(
     from matplotlib.ticker import MultipleLocator
 
     values = [
-        row.get("criterion_abs_Z_B5")
+        row.get("criterion_J_T_length")
         for row in all_rows
-        if row.get("criterion_abs_Z_B5") is not None
+        if row.get("criterion_J_T_length") is not None
         and row.get("feasible") is True
     ]
     if not values:
         values = [
-            row.get("criterion_abs_Z_B5")
+            row.get("criterion_J_T_length")
             for row in all_rows
-            if row.get("criterion_abs_Z_B5") is not None
+            if row.get("criterion_J_T_length") is not None
         ]
     vmin, vmax = (min(values), max(values)) if values else (0.0, 1.0)
     if math.isclose(vmin, vmax):
@@ -1633,7 +1694,7 @@ def _save_zb5_maps(
     for count, evaluation, rows in maps:
         category = {1: "single_component", 2: "two_component", 3: "three_component"}[count]
         figure, axis = plt.subplots(figsize=(9, 6))
-        points = [row for row in rows if row.get("criterion_abs_Z_B5") is not None]
+        points = [row for row in rows if row.get("criterion_J_T_length") is not None]
         feasible_points = [row for row in points if row.get("feasible") is True]
         infeasible_points = [row for row in points if row.get("feasible") is not True]
         if infeasible_points:
@@ -1651,7 +1712,7 @@ def _save_zb5_maps(
         artist = axis.scatter(
             [row["Delta_kg_m3"] for row in plotted_points],
             [row["omega_over_q"] for row in plotted_points],
-            c=[row["criterion_abs_Z_B5"] for row in plotted_points],
+            c=[row["criterion_J_T_length"] for row in plotted_points],
             cmap="viridis",
             vmin=vmin,
             vmax=vmax,
@@ -1674,13 +1735,13 @@ def _save_zb5_maps(
             for name, fraction in zip(evaluation.point.component_names, fractions)
             if fraction > 1e-12
         )
-        axis.set_title(f"Z_B5: {category}\n{composition}")
+        axis.set_title(f"J_T^(L): {category}\n{composition}")
         axis.set_xlabel(r"$\Delta$, кг/м³")
         axis.set_ylabel(r"$\omega/q$")
         axis.xaxis.set_major_locator(MultipleLocator(ZB5_GRAPH_DELTA_TICK_KG_M3))
         axis.yaxis.set_major_locator(MultipleLocator(ZB5_GRAPH_OMEGA_OVER_Q_TICK))
         axis.grid(True, linestyle=":", alpha=0.5)
-        figure.colorbar(artist, ax=axis, label=r"$|Z_{B5}|$")
+        figure.colorbar(artist, ax=axis, label=r"$J_T^{(L)}$")
         axis.legend(loc="best")
         figure.tight_layout()
         figure.savefig(graphs_dir / f"best_{category}_Z_B5_map.png", dpi=180)
@@ -1720,8 +1781,8 @@ def save_zb5_batch(
     _write_json(
         other_dir / "Z_B5_metadata.json",
         {
-            "criterion": "Z_B5",
-            "formula": "(l_m_minus50 - l_m_plus50) / l_m_plus20",
+            "criterion": ZB5_CRITERION_NAME,
+            "formula": ZB5_CRITERION_FORMULA,
             "temperatures_C": list(ZB5_TEMPERATURES_C),
             "platform": platform.platform(),
             "python_version": sys.version,
@@ -1733,7 +1794,7 @@ def save_zb5_batch(
     (other_dir / "Z_B5_run.log").write_text(
         "\n".join(
             [
-                f"criterion=Z_B5",
+                f"criterion={ZB5_CRITERION_NAME}",
                 f"temperatures_C={ZB5_TEMPERATURES_C}",
                 f"screening_count={len(result.screening.results)}",
                 f"top_powders={len(result.screening.top_powders)}",
@@ -1772,7 +1833,7 @@ def _zb5_result_row(result: ZB5OptimizationResult, stage: str) -> dict[str, Any]
             "stop_reason": result.stop_reason,
             "execution_time_s": result.execution_time_s,
             "evaluations_count": len(result.evaluations),
-            "criterion": "Z_B5",
+            "criterion": ZB5_CRITERION_NAME,
         }
     )
     return row
@@ -1796,16 +1857,16 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
         differential_weight=args.de_f,
         crossover_probability=args.de_cr,
     )
-    print("Сценарий: обратная оптимизация по критерию Z_B5")
-    print("Формула: Z_B5=(l_m_minus50-l_m_plus50)/l_m_plus20; оптимизируется |Z_B5|")
-    print("Температуры: -50 °C / +20 °C / +50 °C")
+    print("Сценарий: обратная оптимизация по критерию температурной независимости")
+    print(f"Критерий: {ZB5_CRITERION_NAME}=max_T |(l_m(T)-l_m(+20))/l_m(+20)|; минимум")
+    print("Температуры: -50 °C / -25 °C / 0 °C / +20 °C / +35 °C / +50 °C")
     print(
-        "Сетка Z_B5: "
+        "Сетка температурного критерия: "
         f"Delta={ZB5_DELTA_MIN_KG_M3:g}...{ZB5_DELTA_MAX_KG_M3:g} кг/м³, "
         f"omega/q={ZB5_OMEGA_OVER_Q_MIN:g}...{ZB5_OMEGA_OVER_Q_MAX:g}"
     )
     print(
-        "Деления карт Z_B5: "
+        "Деления карт температурного критерия: "
         f"Delta={ZB5_GRAPH_DELTA_TICK_KG_M3:g} кг/м³, "
         f"omega/q={ZB5_GRAPH_OMEGA_OVER_Q_TICK:g}"
     )
@@ -1852,7 +1913,9 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Обратная оптимизация по критерию температурной независимости Z_B5")
+    parser = argparse.ArgumentParser(
+        description="Обратная оптимизация по критерию J_T^(L) (режим inverse-z-b5)"
+    )
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--population", type=int, default=16)

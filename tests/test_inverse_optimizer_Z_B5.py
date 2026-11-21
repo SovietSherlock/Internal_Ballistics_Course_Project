@@ -13,8 +13,11 @@ from inverse_optimizer_Z_B5 import (
     ZB5Job,
     _evaluate_zb5_job,
     _score_zb5_point,
+    ZB5_CRITERION_NAME,
     ZB5_GRAPH_DELTA_TICK_KG_M3,
     ZB5_GRAPH_OMEGA_OVER_Q_TICK,
+    ZB5_STAGE_NAMES,
+    ZB5_TEMPERATURES_C,
     ZB5_DELTA_MIN_KG_M3,
     ZB5_DELTA_MAX_KG_M3,
     ZB5_OMEGA_OVER_Q_MIN,
@@ -27,24 +30,35 @@ from inverse_problem import MixturePoint
 
 
 def fake_zb5_point(job: ZB5Job) -> MixturePoint:
-    """Дешёвая синтетическая точка с известным Z_B5=0.4."""
+    """Дешёвая синтетическая точка с известным J_T_length=0.2."""
     fractions = job.fractions
-    lengths = (6.0, 5.0, 4.0)
-    z_b5 = (lengths[0] - lengths[2]) / lengths[1]
+    lengths = (6.0, 5.5, 5.25, 5.0, 4.5, 4.0)
+    j_t_length = max(abs((length - lengths[3]) / lengths[3]) for length in lengths)
     metrics = {
         "v_mz_minus50_m_s": 700.0,
+        "v_mz_minus25_m_s": 700.0,
+        "v_mz_zero_m_s": 700.0,
         "v_mz_plus20_m_s": 700.0,
+        "v_mz_plus35_m_s": 700.0,
         "v_mz_plus50_m_s": 700.0,
         "l_m_minus50_m": lengths[0],
-        "l_m_plus20_m": lengths[1],
-        "l_m_plus50_m": lengths[2],
+        "l_m_minus25_m": lengths[1],
+        "l_m_zero_m": lengths[2],
+        "l_m_plus20_m": lengths[3],
+        "l_m_plus35_m": lengths[4],
+        "l_m_plus50_m": lengths[5],
         "p_m_max_minus50_mpa": 200.0,
+        "p_m_max_minus25_mpa": 200.0,
+        "p_m_max_zero_mpa": 200.0,
         "p_m_max_plus20_mpa": 210.0,
+        "p_m_max_plus35_mpa": 220.0,
         "p_m_max_plus50_mpa": 220.0,
         "p_muzzle_plus50_mpa": 50.0,
         "eta_e_plus20": 0.3,
-        "Z_B5": z_b5,
-        "abs_Z_B5": abs(z_b5),
+        ZB5_CRITERION_NAME: j_t_length,
+        "abs_J_T_length": j_t_length,
+        "Z_B5": j_t_length,
+        "abs_Z_B5": j_t_length,
         "W_pm_plus20_m3": 0.1,
         "p_max_plus20_mpa": 210.0,
     }
@@ -60,13 +74,12 @@ def fake_zb5_point(job: ZB5Job) -> MixturePoint:
             "burn_position": 0.3,
         },
         constraint_flags={
-            "target_minus50": True,
-            "target_plus20": True,
-            "target_plus50": True,
+            **{f"target_{stage}": True for stage in ZB5_STAGE_NAMES},
             "pressure": True,
             "muzzle_pressure_hot": True,
             "length": True,
             "burn_position": True,
+            "j_t_length_defined": True,
             "z_b5_defined": True,
         },
         feasible=True,
@@ -75,9 +88,9 @@ def fake_zb5_point(job: ZB5Job) -> MixturePoint:
 
 
 class ZB5OptimizerTests(unittest.TestCase):
-    """Проверки формулы, batch-этапов и сохранения Z_B5."""
+    """Проверки нового критерия, batch-этапов и сохранения результатов."""
 
-    def test_batch_uses_corrected_zb5_formula(self) -> None:
+    def test_batch_uses_length_deviation_criterion(self) -> None:
         config = InverseSearchConfig(workers=1, population_size=4, generations=1)
         progress_events: list[str] = []
         with patch("inverse_optimizer_Z_B5._evaluate_zb5_job", side_effect=fake_zb5_point):
@@ -137,11 +150,63 @@ class ZB5OptimizerTests(unittest.TestCase):
         )
         rows = result.final_summary_rows()
         self.assertEqual(len(rows), 3)
-        self.assertTrue(all(abs(row["Z_B5"] - 0.4) < 1e-12 for row in rows))
-        self.assertTrue(all(abs(row["abs_Z_B5"] - 0.4) < 1e-12 for row in rows))
+        self.assertTrue(all(abs(row[ZB5_CRITERION_NAME] - 0.2) < 1e-12 for row in rows))
+        self.assertTrue(all(abs(row["Z_B5"] - 0.2) < 1e-12 for row in rows))
         table = format_zb5_summary_table(rows)
         self.assertIn("l_m −50, м", table)
-        self.assertIn("Z_B5", table)
+        self.assertIn("J_T^(L)", table)
+
+    def test_length_criterion_uses_all_six_temperatures(self) -> None:
+        job = ZB5Job(
+            component_names=("A", "B"),
+            fractions=(0.5, 0.5),
+            delta_kg_m3=200.0,
+            charge_ratio=0.4,
+            n_cells=4,
+            cfl=0.9,
+            dt_s=1e-6,
+            integration_method="rk4",
+            steps_max=100,
+        )
+        lengths = {
+            -50.0: 6.0,
+            -25.0: 4.0,
+            0.0: 5.0,
+            20.0: 5.0,
+            35.0: 5.0,
+            50.0: 6.0,
+        }
+
+        def fake_run_case(experiment, component_names, fractions, temperature_k):
+            temperature_c = round(temperature_k - 273.15)
+            case = {
+                "status": "success",
+                "stop_reason": "v_p",
+                "target_reached": True,
+                "final_velocity_m_s": 700.0,
+                "final_position_m": lengths[float(temperature_c)],
+                "summary": {
+                    "max_mean_pressure_mpa": 200.0,
+                    "muzzle_mean_pressure_mpa": 50.0,
+                    "position_at_full_burn_projectile_m": 1.0,
+                },
+                "diagnostics": [],
+            }
+            return case, None
+
+        with patch("inverse_optimizer_Z_B5._run_case", side_effect=fake_run_case) as run_case:
+            point = _evaluate_zb5_job(job)
+
+        self.assertEqual(run_case.call_count, len(ZB5_TEMPERATURES_C))
+        self.assertAlmostEqual(point.metrics[ZB5_CRITERION_NAME], 0.2)
+        self.assertAlmostEqual(point.metrics["relative_l_m_deviation_minus25"], 0.2)
+        self.assertAlmostEqual(point.metrics["relative_l_m_deviation_plus50"], 0.2)
+        row = point.to_row()
+        self.assertAlmostEqual(row[ZB5_CRITERION_NAME], 0.2)
+        self.assertTrue(
+            all(row[f"target_reached_{stage}"] for stage in ZB5_STAGE_NAMES)
+        )
+        self.assertTrue(point.feasible)
 
     def test_cold_pressure_is_diagnostic_only_for_zb5(self) -> None:
         config = InverseSearchConfig(workers=1, population_size=4, generations=1)
@@ -241,7 +306,7 @@ class ZB5OptimizerTests(unittest.TestCase):
         point.metrics["p_m_max_minus50_mpa"] = 500.0
         point.metrics["p_m_max_plus50_mpa"] = 500.0
         score, violation = _score_zb5_point(point)
-        self.assertAlmostEqual(score, 0.4)
+        self.assertAlmostEqual(score, 0.2)
         self.assertEqual(violation, 0.0)
 
         point.metrics["p_m_max_plus20_mpa"] = 400.0
