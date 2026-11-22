@@ -298,7 +298,13 @@ class MixturePoint:
             margin_key = f"pressure_margin_{stage}_mpa"
             if margin_key in self.margins:
                 row[margin_key] = self.margins[margin_key]
-        for key in ("J_T_length", "abs_J_T_length"):
+        for key in (
+            "J_T_length",
+            "abs_J_T_length",
+            "L_max_m",
+            "l_m_max_m",
+            "L_max_temperature_C",
+        ):
             if key in self.metrics:
                 row[key] = self.metrics[key]
         return row

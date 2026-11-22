@@ -28,18 +28,18 @@ class ConsoleProgressReporter:
         "maps": "Карты смеси",
         "final_maps": "Итоговые карты состава",
         "saving": "Сохранение результатов",
-        "zb5_screening": "J_T^(L) screening порохов",
-        "zb5_single": "J_T^(L) уточнение одиночных",
-        "zb5_single_de": "J_T^(L) Fast DE по одиночным",
-        "zb5_pair_screening": "J_T^(L) screening пар",
-        "zb5_triplet_screening": "J_T^(L) screening троек",
-        "zb5_fast_pairs": "J_T^(L) Fast DE по парам",
-        "zb5_fast_triplets": "J_T^(L) Fast DE по тройкам",
-        "zb5_final_pairs": "J_T^(L) Final DE по парам",
-        "zb5_final_triplets": "J_T^(L) Final DE по тройкам",
-        "zb5_de": "J_T^(L) DE поколения",
-        "zb5_maps": "J_T^(L) итоговые карты",
-        "zb5_saving": "J_T^(L) сохранение",
+        "zb5_screening": "Z_B5 screening порохов",
+        "zb5_single": "Z_B5 уточнение одиночных",
+        "zb5_single_de": "Z_B5 Fast DE по одиночным",
+        "zb5_pair_screening": "Z_B5 screening пар",
+        "zb5_triplet_screening": "Z_B5 screening троек",
+        "zb5_fast_pairs": "Z_B5 Fast DE по парам",
+        "zb5_fast_triplets": "Z_B5 Fast DE по тройкам",
+        "zb5_final_pairs": "Z_B5 Final DE по парам",
+        "zb5_final_triplets": "Z_B5 Final DE по тройкам",
+        "zb5_de": "Z_B5 DE поколения",
+        "zb5_maps": "Z_B5 итоговые карты",
+        "zb5_saving": "Z_B5 сохранение",
     }
 
     def __init__(self, width: int = 28) -> None:
@@ -86,10 +86,10 @@ class ConsoleProgressReporter:
             suffix.append(f"best={float(details['best_score']):.6g}")
         if details.get("best_w_pm") is not None:
             suffix.append(f"W_pm={float(details['best_w_pm']):.6g}")
-        if details.get("best_j_t_length") is not None:
+        if details.get("best_z_b5") is not None:
+            suffix.append(f"Z_B5={float(details['best_z_b5']):.6g}")
+        elif details.get("best_j_t_length") is not None:
             suffix.append(f"J_T^(L)={float(details['best_j_t_length']):.6g}")
-        elif details.get("best_z_b5") is not None:
-            suffix.append(f"J_T^(L)={float(details['best_z_b5']):.6g}")
         if details.get("component_2_percent") is not None:
             suffix.append(f"component_2={float(details['component_2_percent']):.2f}%")
         if details.get("mass_percentages") is not None:

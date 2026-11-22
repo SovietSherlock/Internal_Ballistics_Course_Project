@@ -34,6 +34,7 @@ def fake_zb5_point(job: ZB5Job) -> MixturePoint:
     fractions = job.fractions
     lengths = (6.0, 5.0, 4.0)
     j_t_length = max(abs((length - lengths[1]) / lengths[1]) for length in lengths)
+    z_b5 = j_t_length * max(lengths)
     metrics = {
         "v_mz_minus50_m_s": 700.0,
         "v_mz_plus20_m_s": 700.0,
@@ -46,10 +47,13 @@ def fake_zb5_point(job: ZB5Job) -> MixturePoint:
         "p_m_max_plus50_mpa": 220.0,
         "p_muzzle_plus50_mpa": 50.0,
         "eta_e_plus20": 0.3,
-        ZB5_CRITERION_NAME: j_t_length,
+        ZB5_CRITERION_NAME: z_b5,
+        "J_T_length": j_t_length,
         "abs_J_T_length": j_t_length,
-        "Z_B5": j_t_length,
-        "abs_Z_B5": j_t_length,
+        "L_max_m": max(lengths),
+        "l_m_max_m": max(lengths),
+        "L_max_temperature_C": -50.0,
+        "abs_Z_B5": z_b5,
         "W_pm_plus20_m3": 0.1,
         "p_max_plus20_mpa": 210.0,
     }
@@ -141,8 +145,8 @@ class ZB5OptimizerTests(unittest.TestCase):
         )
         rows = result.final_summary_rows()
         self.assertEqual(len(rows), 3)
-        self.assertTrue(all(abs(row[ZB5_CRITERION_NAME] - 0.2) < 1e-12 for row in rows))
-        self.assertTrue(all(abs(row["Z_B5"] - 0.2) < 1e-12 for row in rows))
+        self.assertTrue(all(abs(row[ZB5_CRITERION_NAME] - 1.2) < 1e-12 for row in rows))
+        self.assertTrue(all(abs(row["J_T_length"] - 0.2) < 1e-12 for row in rows))
         table = format_zb5_summary_table(rows)
         self.assertIn("l_m −50, м", table)
         self.assertIn("J_T^(L)", table)
@@ -186,10 +190,13 @@ class ZB5OptimizerTests(unittest.TestCase):
             point = _evaluate_zb5_job(job)
 
         self.assertEqual(run_case.call_count, len(ZB5_TEMPERATURES_C))
-        self.assertAlmostEqual(point.metrics[ZB5_CRITERION_NAME], 0.2)
+        self.assertAlmostEqual(point.metrics[ZB5_CRITERION_NAME], 1.2)
+        self.assertAlmostEqual(point.metrics["J_T_length"], 0.2)
+        self.assertAlmostEqual(point.metrics["L_max_m"], 6.0)
+        self.assertEqual(point.metrics["L_max_temperature_C"], -50.0)
         self.assertAlmostEqual(point.metrics["relative_l_m_deviation_plus50"], 0.2)
         row = point.to_row()
-        self.assertAlmostEqual(row[ZB5_CRITERION_NAME], 0.2)
+        self.assertAlmostEqual(row[ZB5_CRITERION_NAME], 1.2)
         self.assertTrue(
             all(row[f"target_reached_{stage}"] for stage in ZB5_STAGE_NAMES)
         )
@@ -292,8 +299,9 @@ class ZB5OptimizerTests(unittest.TestCase):
         point = fake_zb5_point(job)
         point.metrics["p_m_max_minus50_mpa"] = 500.0
         point.metrics["p_m_max_plus50_mpa"] = 500.0
+        point.metrics["J_T_length"] = 99.0
         score, violation = _score_zb5_point(point)
-        self.assertAlmostEqual(score, 0.2)
+        self.assertAlmostEqual(score, 1.2)
         self.assertEqual(violation, 0.0)
 
         point.metrics["p_m_max_plus20_mpa"] = 400.0
