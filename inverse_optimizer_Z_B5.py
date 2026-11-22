@@ -4,9 +4,9 @@
 минимизирует ``W_pm``, а этот запуск минимизирует максимальное относительное
 отклонение требуемой длины ствола от режима ``+20 °C``:
 
-``Z_B5 = J_T_length * L_max``, где
+``Z_B5 = J_T_length * W_pm_max``, где
 ``J_T_length = max_T |(l_m(T) - l_m(+20)) / l_m(+20)|`` и
-``L_max = max_T l_m(T)``.
+``W_pm_max = max_T (W_0 + S * l_m(T))``.
 
 Для каждой точки выполняются независимые прямые расчёты при −50, +20 и +50 °C.
 Имя модуля и каталога ``Z_B5`` сохранено для совместимости.
@@ -84,11 +84,11 @@ ZB5_REFERENCE_STAGE = "plus20"
 ZB5_CRITERION_NAME = "Z_B5"
 ZB5_LENGTH_CRITERION_NAME = "J_T_length"
 ZB5_MAX_LENGTH_NAME = "L_max_m"
-ZB5_CRITERION_FORMULA = (
-    "max_T |(l_m(T) - l_m(+20)) / l_m(+20)| * max_T l_m(T)"
-)
+ZB5_VOLUME_CRITERION_NAME = "W_pm_max_m3"
+ZB5_VOLUME_MAX_TEMPERATURE_NAME = "W_pm_max_temperature_C"
+ZB5_CRITERION_FORMULA = "J_T_length * W_pm_max_m3"
 
-# Диапазоны Z_B5 синхронизированы с обычной обратной задачей W_pm.
+# Диапазон Delta Z_B5 синхронизирован с обычной обратной задачей W_pm.
 ZB5_DELTA_MIN_KG_M3 = 200.0
 ZB5_DELTA_MAX_KG_M3 = 850.0
 ZB5_DELTA_STEP_KG_M3 = 25.0
@@ -199,6 +199,34 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         if l_max_stage is not None
         else None
     )
+    bore_area_m2 = math.pi * base.n_S * base.d**2 / 4.0
+    w_pm_values = {
+        stage: (
+            base.W_0_m3 + bore_area_m2 * float(lengths[stage])
+            if all_targets_reached and lengths_defined
+            else None
+        )
+        for stage in ZB5_STAGE_NAMES
+    }
+    w_pm_defined = all(
+        value is not None and math.isfinite(float(value))
+        for value in w_pm_values.values()
+    )
+    w_pm_max = (
+        max(float(w_pm_values[stage]) for stage in ZB5_STAGE_NAMES)
+        if w_pm_defined
+        else None
+    )
+    w_pm_max_stage = (
+        max(ZB5_STAGE_NAMES, key=lambda stage: float(w_pm_values[stage]))
+        if w_pm_max is not None
+        else None
+    )
+    w_pm_max_temperature_c = (
+        ZB5_TEMPERATURES_C[ZB5_STAGE_NAMES.index(w_pm_max_stage)]
+        if w_pm_max_stage is not None
+        else None
+    )
     j_t_length = (
         max(
             abs((float(lengths[stage]) - float(l_plus20)) / float(l_plus20))
@@ -211,7 +239,11 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         and float(l_plus20) != 0.0
         else None
     )
-    z_b5 = j_t_length * l_max if j_t_length is not None and l_max is not None else None
+    z_b5 = (
+        j_t_length * w_pm_max
+        if j_t_length is not None and w_pm_max is not None
+        else None
+    )
     relative_length_deviations = {
         stage: (
             abs((float(lengths[stage]) - float(l_plus20)) / float(l_plus20))
@@ -230,16 +262,6 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         if cases["plus50"]["target_reached"]
         else None
     )
-    target_length_plus20 = (
-        l_plus20 if cases["plus20"]["target_reached"] else None
-    )
-    W_pm = (
-        base.W_0_m3
-        + math.pi * base.n_S * base.d**2 / 4.0 * target_length_plus20
-        if target_length_plus20 is not None
-        else None
-    )
-
     flags = {
         # Ограничение 350 МПа относится к нормальным условиям (+20 °C).
         # Давления на остальных температурах сохраняются только для анализа.
@@ -266,6 +288,7 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         "length": l_plus20 is not None and l_plus20 <= base.max_barrel_length_m,
         "burn_position": eta_e is not None and eta_e <= base.max_burn_position_ratio,
         "j_t_length_defined": j_t_length is not None and math.isfinite(j_t_length),
+        "w_pm_max_defined": w_pm_max is not None and math.isfinite(w_pm_max),
         "z_b5_defined": z_b5 is not None and math.isfinite(z_b5),
     }
     for stage in ZB5_STAGE_NAMES:
@@ -283,7 +306,7 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
             "Критерий J_T_length не определён из-за отсутствия длины ствола"
         )
     if z_b5 is None:
-        diagnostics.append("Критерий Z_B5 не определён из-за отсутствия длины ствола")
+        diagnostics.append("Критерий Z_B5 не определён из-за отсутствия заснарядного объёма")
     required_target_flags = [f"target_{stage}" for stage in ZB5_STAGE_NAMES]
     feasible = all(
         flags[name]
@@ -295,6 +318,7 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
             "muzzle_pressure_hot",
             "length",
             "burn_position",
+            "w_pm_max_defined",
             "z_b5_defined",
         )
     )
@@ -316,16 +340,22 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
             f"relative_l_m_deviation_{stage}": relative_length_deviations[stage]
             for stage in ZB5_STAGE_NAMES
         },
+        **{
+            f"W_pm_{stage}_m3": w_pm_values[stage]
+            for stage in ZB5_STAGE_NAMES
+        },
         "p_muzzle_plus50_mpa": p_muzzle_plus50,
         "eta_e_plus20": eta_e,
+        "W_0_m3": base.W_0_m3,
         ZB5_LENGTH_CRITERION_NAME: j_t_length,
         "abs_J_T_length": j_t_length,
         ZB5_MAX_LENGTH_NAME: l_max,
         "l_m_max_m": l_max,
         "L_max_temperature_C": l_max_temperature_c,
+        ZB5_VOLUME_CRITERION_NAME: w_pm_max,
+        ZB5_VOLUME_MAX_TEMPERATURE_NAME: w_pm_max_temperature_c,
         ZB5_CRITERION_NAME: z_b5,
         "abs_Z_B5": z_b5,
-        "W_pm_plus20_m3": W_pm,
         # Совместимые имена с обычными таблицами W_pm.
         "p_max_plus20_mpa": p_m_max["plus20"],
     }
@@ -404,13 +434,16 @@ def _score_zb5_point(point: MixturePoint) -> tuple[float, float]:
         violations.append(1.0)
     target_names = [f"target_{stage}" for stage in ZB5_STAGE_NAMES]
     target_names.extend(("target_minus50", "target_plus20", "target_plus50"))
-    for name in (*target_names, "j_t_length_defined", "z_b5_defined"):
+    for name in (
+        *target_names,
+        "j_t_length_defined",
+        "w_pm_max_defined",
+        "z_b5_defined",
+    ):
         if name in point.constraint_flags and not point.constraint_flags[name]:
             violations.append(1.0)
     violation = sum(value * value for value in violations)
     criterion = metrics.get(ZB5_CRITERION_NAME)
-    if criterion is None:
-        criterion = metrics.get("abs_J_T_length")
     if criterion is None:
         criterion = metrics.get("abs_Z_B5")
     criterion_value = float(criterion) if criterion is not None else 0.0
@@ -1136,6 +1169,13 @@ def run_zb5_optimization(
                         ZB5_LENGTH_CRITERION_NAME
                     ),
                     "best_L_max_m": global_best.point.metrics.get(ZB5_MAX_LENGTH_NAME),
+                    "best_W_0_m3": global_best.point.metrics.get("W_0_m3"),
+                    "best_W_pm_max_m3": global_best.point.metrics.get(
+                        ZB5_VOLUME_CRITERION_NAME
+                    ),
+                    "best_W_pm_max_temperature_C": global_best.point.metrics.get(
+                        ZB5_VOLUME_MAX_TEMPERATURE_NAME
+                    ),
                     **{
                         f"best_l_m_{stage}_m": global_best.point.metrics.get(
                             f"l_m_{stage}_m"
@@ -1254,6 +1294,13 @@ class ZB5BatchResult:
                     "Z_B5": evaluation.point.metrics.get(ZB5_CRITERION_NAME),
                     "J_T_length": evaluation.point.metrics.get(ZB5_LENGTH_CRITERION_NAME),
                     "L_max_m": evaluation.point.metrics.get(ZB5_MAX_LENGTH_NAME),
+                    "W_0_m3": evaluation.point.metrics.get("W_0_m3"),
+                    "W_pm_max_m3": evaluation.point.metrics.get(
+                        ZB5_VOLUME_CRITERION_NAME
+                    ),
+                    "W_pm_max_temperature_C": evaluation.point.metrics.get(
+                        ZB5_VOLUME_MAX_TEMPERATURE_NAME
+                    ),
                 }
             )
             rows.append(row)
@@ -1281,6 +1328,18 @@ class ZB5BatchResult:
         return {
             "criterion": ZB5_CRITERION_NAME,
             "formula": ZB5_CRITERION_FORMULA,
+            "volume_formula": "W_pm(T) = W_0_m3 + S_m2 * l_m(T)",
+            "chamber_volume_formula": "W_0_m3 = q * (omega/q) / Delta",
+            "bore_area_formula": "S_m2 = pi * n_S * d^2 / 4",
+            "criterion_units": "m3",
+            "diagnostic_fields": [
+                "J_T_length",
+                "L_max_m",
+                "L_max_temperature_C",
+                "W_0_m3",
+                "W_pm_max_m3",
+                "W_pm_max_temperature_C",
+            ],
             "temperatures_C": list(ZB5_TEMPERATURES_C),
             "config": self.config.to_dict(),
             "top_powders": list(self.screening.top_powders),
@@ -1559,7 +1618,7 @@ def _format_zb5_number(value: Any, spec: str = ".6g") -> str:
 def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
     """Отформатировать финальную сводку температурного критерия."""
     if not rows:
-        return "Финальная сводная таблица J_T^(L): нет найденных решений."
+        return "Финальная сводная таблица Z_B5: нет найденных решений."
     labels = {
         "single_component": "Одна компонента",
         "two_component": "Две компоненты",
@@ -1586,6 +1645,8 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
                 _format_zb5_number(row.get("l_m_plus50_m"), ".3f"),
                 _format_zb5_number(row.get(ZB5_LENGTH_CRITERION_NAME), ".6g"),
                 _format_zb5_number(row.get(ZB5_MAX_LENGTH_NAME), ".3f"),
+                _format_zb5_number(row.get(ZB5_VOLUME_CRITERION_NAME), ".6g"),
+                _format_zb5_number(row.get(ZB5_VOLUME_MAX_TEMPERATURE_NAME), ".1f"),
                 _format_zb5_number(row.get(ZB5_CRITERION_NAME), ".6g"),
                 "да" if row.get("selected_feasible") else "нет",
             ]
@@ -1601,6 +1662,8 @@ def format_zb5_summary_table(rows: Sequence[Mapping[str, Any]]) -> str:
         "l_m +50, м",
         "J_T^(L)",
         "L_max, м",
+        "W_pm,max, м³",
+        "T(W_pm,max), °C",
         "Z_B5",
         "Допустимо",
     ]
@@ -1649,6 +1712,10 @@ def _build_zb5_map_rows(
                 "criterion_Z_B5": item.point.metrics.get(ZB5_CRITERION_NAME),
                 "criterion_J_T_length": item.point.metrics.get(ZB5_LENGTH_CRITERION_NAME),
                 "criterion_L_max_m": item.point.metrics.get(ZB5_MAX_LENGTH_NAME),
+                "criterion_W_pm_max_m3": item.point.metrics.get(ZB5_VOLUME_CRITERION_NAME),
+                "criterion_W_pm_max_temperature_C": item.point.metrics.get(
+                    ZB5_VOLUME_MAX_TEMPERATURE_NAME
+                ),
             }
         )
         rows.append(row)
@@ -1766,7 +1833,7 @@ def _save_zb5_maps(
         axis.xaxis.set_major_locator(MultipleLocator(ZB5_GRAPH_DELTA_TICK_KG_M3))
         axis.yaxis.set_major_locator(MultipleLocator(ZB5_GRAPH_OMEGA_OVER_Q_TICK))
         axis.grid(True, linestyle=":", alpha=0.5)
-        figure.colorbar(artist, ax=axis, label=r"$Z_{B5}$")
+        figure.colorbar(artist, ax=axis, label=r"$Z_{B5}$, м³")
         axis.legend(loc="best")
         figure.tight_layout()
         figure.savefig(graphs_dir / f"best_{category}_Z_B5_map.png", dpi=180)
@@ -1808,6 +1875,18 @@ def save_zb5_batch(
         {
             "criterion": ZB5_CRITERION_NAME,
             "formula": ZB5_CRITERION_FORMULA,
+            "volume_formula": "W_pm(T) = W_0_m3 + S_m2 * l_m(T)",
+            "chamber_volume_formula": "W_0_m3 = q * (omega/q) / Delta",
+            "bore_area_formula": "S_m2 = pi * n_S * d^2 / 4",
+            "criterion_units": "m3",
+            "diagnostic_fields": [
+                "J_T_length",
+                "L_max_m",
+                "L_max_temperature_C",
+                "W_0_m3",
+                "W_pm_max_m3",
+                "W_pm_max_temperature_C",
+            ],
             "temperatures_C": list(ZB5_TEMPERATURES_C),
             "platform": platform.platform(),
             "python_version": sys.version,
@@ -1820,7 +1899,17 @@ def save_zb5_batch(
         "\n".join(
             [
                 f"criterion={ZB5_CRITERION_NAME}",
+                f"formula={ZB5_CRITERION_FORMULA}",
+                "volume_formula=W_pm(T)=W_0_m3+S_m2*l_m(T)",
+                "chamber_volume_formula=W_0_m3=q*(omega/q)/Delta",
+                "bore_area_formula=S_m2=pi*n_S*d^2/4",
+                "criterion_units=m3",
+                "diagnostic_fields=J_T_length,L_max_m,L_max_temperature_C,W_0_m3,W_pm_max_m3,W_pm_max_temperature_C",
                 f"temperatures_C={ZB5_TEMPERATURES_C}",
+                f"delta_range_kg_m3=({ZB5_DELTA_MIN_KG_M3}, {ZB5_DELTA_MAX_KG_M3})",
+                f"delta_step_kg_m3={ZB5_DELTA_STEP_KG_M3}",
+                f"charge_ratio_range=({ZB5_OMEGA_OVER_Q_MIN}, {ZB5_OMEGA_OVER_Q_MAX})",
+                f"charge_ratio_step={ZB5_OMEGA_OVER_Q_STEP}",
                 f"screening_count={len(result.screening.results)}",
                 f"top_powders={len(result.screening.top_powders)}",
                 f"single_results={len(result.single_results)}",
@@ -1884,14 +1973,16 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     )
     print("Сценарий: обратная оптимизация по критерию температурной независимости")
     print(
-        "Критерий: Z_B5=J_T_length*L_max, "
-        "где J_T_length=max_T |(l_m(T)-l_m(+20))/l_m(+20)|; минимум"
+        "Критерий: Z_B5=J_T_length*W_pm_max, "
+        "где J_T_length=max_T |(l_m(T)-l_m(+20))/l_m(+20)|; минимум, м³"
     )
     print("Температуры: -50 °C / +20 °C / +50 °C")
     print(
         "Сетка температурного критерия: "
         f"Delta={ZB5_DELTA_MIN_KG_M3:g}...{ZB5_DELTA_MAX_KG_M3:g} кг/м³, "
-        f"omega/q={ZB5_OMEGA_OVER_Q_MIN:g}...{ZB5_OMEGA_OVER_Q_MAX:g}"
+        f"шаг Delta={ZB5_DELTA_STEP_KG_M3:g}, "
+        f"omega/q={ZB5_OMEGA_OVER_Q_MIN:g}...{ZB5_OMEGA_OVER_Q_MAX:g}, "
+        f"шаг omega/q={ZB5_OMEGA_OVER_Q_STEP:g}"
     )
     print(
         "Деления карт температурного критерия: "

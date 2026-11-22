@@ -1,0 +1,44 @@
+{
+  "powder_names": [
+    "ДГ-3 17/1",
+    "7/1 УГ",
+    "МАП-1 23/1"
+  ],
+  "powder_a": "ДГ-3 17/1",
+  "powder_b": "7/1 УГ",
+  "fractions": [
+    0.054000000000000006,
+    0.018000000000000002,
+    0.9279999999999999
+  ],
+  "Delta_kg_m3": 550.0,
+  "omega_over_q": 0.15,
+  "n_cells": 600,
+  "dt_s": 5e-07,
+  "feasible": false,
+  "metrics": {
+    "v_mz_minus50_m_s": 700.0,
+    "p_max_plus20_mpa": 350.03280041671695,
+    "p_muzzle_plus50_mpa": 95.54917945016378,
+    "l_m_minus50_m": 4.341741532440302,
+    "v_mz_plus20_m_s": 700.0,
+    "v_mz_plus50_m_s": 700.0,
+    "l_m_plus20_m": 3.026896144575847,
+    "l_m_plus50_m": 2.627939586075108,
+    "p_m_max_minus50_mpa": 249.64924608157636,
+    "p_m_max_plus20_mpa": 350.03280041671695,
+    "p_m_max_plus50_mpa": 415.696086855372,
+    "eta_e_plus20": 0.48945231613925694,
+    "W_pm_plus20_m3": 0.06930363425415412
+  },
+  "margins": {
+    "pressure_mpa": -0.03280041671695244,
+    "pressure_minus50_mpa": 100.35075391842364,
+    "pressure_plus20_mpa": -0.03280041671695244,
+    "pressure_plus50_mpa": -65.69608685537202,
+    "muzzle_pressure_hot_mpa": 4.450820549836223,
+    "length_m": 4.593103855424153,
+    "burn_position": 0.11054768386074304
+  },
+  "diagnostics": []
+}

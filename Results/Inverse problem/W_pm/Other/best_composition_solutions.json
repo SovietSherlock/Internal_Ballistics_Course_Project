@@ -1,0 +1,65 @@
+{
+  "single_component": {
+    "category": "single_component",
+    "component_names": [
+      "180/57 Ш3 БП",
+      "4/7"
+    ],
+    "mass_fractions": [
+      1.0,
+      0.0
+    ],
+    "mass_percentages": [
+      100.0,
+      0.0
+    ],
+    "target_kind": "feasible",
+    "Delta_kg_m3": 825.0,
+    "omega_over_q": 0.175,
+    "W_pm_plus20_m3": 0.07223482241340126,
+    "feasible": true
+  },
+  "two_component": {
+    "category": "two_component",
+    "component_names": [
+      "НДТ-3 16/1",
+      "МАП-1 23/1"
+    ],
+    "mass_fractions": [
+      0.732,
+      0.268
+    ],
+    "mass_percentages": [
+      73.2,
+      26.8
+    ],
+    "target_kind": "feasible",
+    "Delta_kg_m3": 625.0,
+    "omega_over_q": 0.175,
+    "W_pm_plus20_m3": 0.07093898020422529,
+    "feasible": true
+  },
+  "three_component": {
+    "category": "three_component",
+    "component_names": [
+      "ДГ-3 17/1",
+      "7/1 УГ",
+      "МАП-1 23/1"
+    ],
+    "mass_fractions": [
+      0.054000000000000006,
+      0.018000000000000002,
+      0.9279999999999999
+    ],
+    "mass_percentages": [
+      5.4,
+      1.8000000000000003,
+      92.8
+    ],
+    "target_kind": "feasible",
+    "Delta_kg_m3": 550.0,
+    "omega_over_q": 0.15,
+    "W_pm_plus20_m3": 0.06932735562754157,
+    "feasible": true
+  }
+}

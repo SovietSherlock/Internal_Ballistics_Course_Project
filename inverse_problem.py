@@ -245,7 +245,10 @@ class MixturePoint:
             "eta_e_plus20": self.metrics.get("eta_e_plus20"),
             "Z_B5": self.metrics.get("Z_B5"),
             "abs_Z_B5": self.metrics.get("abs_Z_B5"),
+            "W_0_m3": self.metrics.get("W_0_m3"),
             "W_pm_plus20_m3": self.metrics.get("W_pm_plus20_m3"),
+            "W_pm_max_m3": self.metrics.get("W_pm_max_m3"),
+            "W_pm_max_temperature_C": self.metrics.get("W_pm_max_temperature_C"),
             "target_reached_minus50": self.constraint_flags.get("target_minus50", False),
             "target_reached_plus20": self.constraint_flags.get("target_plus20", False),
             "target_reached_plus50": self.constraint_flags.get("target_plus50", False),
@@ -288,6 +291,7 @@ class MixturePoint:
                 ("l_m", "_m"),
                 ("p_m_max", "_mpa"),
                 ("relative_l_m_deviation", ""),
+                ("W_pm", "_m3"),
             ):
                 key = f"{prefix}_{stage}{suffix}"
                 if key in self.metrics:

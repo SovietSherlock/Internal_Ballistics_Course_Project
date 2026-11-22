@@ -34,7 +34,9 @@ def fake_zb5_point(job: ZB5Job) -> MixturePoint:
     fractions = job.fractions
     lengths = (6.0, 5.0, 4.0)
     j_t_length = max(abs((length - lengths[1]) / lengths[1]) for length in lengths)
-    z_b5 = j_t_length * max(lengths)
+    w_pm_values = (6.0, 5.0, 4.0)
+    w_pm_max = max(w_pm_values)
+    z_b5 = j_t_length * w_pm_max
     metrics = {
         "v_mz_minus50_m_s": 700.0,
         "v_mz_plus20_m_s": 700.0,
@@ -42,6 +44,12 @@ def fake_zb5_point(job: ZB5Job) -> MixturePoint:
         "l_m_minus50_m": lengths[0],
         "l_m_plus20_m": lengths[1],
         "l_m_plus50_m": lengths[2],
+        "W_0_m3": 1.0,
+        "W_pm_minus50_m3": w_pm_values[0],
+        "W_pm_plus20_m3": w_pm_values[1],
+        "W_pm_plus50_m3": w_pm_values[2],
+        "W_pm_max_m3": w_pm_max,
+        "W_pm_max_temperature_C": -50.0,
         "p_m_max_minus50_mpa": 200.0,
         "p_m_max_plus20_mpa": 210.0,
         "p_m_max_plus50_mpa": 220.0,
@@ -75,6 +83,7 @@ def fake_zb5_point(job: ZB5Job) -> MixturePoint:
             "length": True,
             "burn_position": True,
             "j_t_length_defined": True,
+            "w_pm_max_defined": True,
             "z_b5_defined": True,
         },
         feasible=True,
@@ -150,6 +159,7 @@ class ZB5OptimizerTests(unittest.TestCase):
         table = format_zb5_summary_table(rows)
         self.assertIn("l_m −50, м", table)
         self.assertIn("J_T^(L)", table)
+        self.assertIn("W_pm,max, м³", table)
 
     def test_length_criterion_uses_three_temperatures(self) -> None:
         job = ZB5Job(
@@ -190,13 +200,17 @@ class ZB5OptimizerTests(unittest.TestCase):
             point = _evaluate_zb5_job(job)
 
         self.assertEqual(run_case.call_count, len(ZB5_TEMPERATURES_C))
-        self.assertAlmostEqual(point.metrics[ZB5_CRITERION_NAME], 1.2)
+        expected_w_pm_max = 43.56 * 0.4 / 200.0 + math.pi * 1.04 * 0.1524**2 / 4.0 * 6.0
+        self.assertAlmostEqual(point.metrics[ZB5_CRITERION_NAME], 0.2 * expected_w_pm_max)
         self.assertAlmostEqual(point.metrics["J_T_length"], 0.2)
         self.assertAlmostEqual(point.metrics["L_max_m"], 6.0)
         self.assertEqual(point.metrics["L_max_temperature_C"], -50.0)
+        self.assertAlmostEqual(point.metrics["W_0_m3"], 43.56 * 0.4 / 200.0)
+        self.assertAlmostEqual(point.metrics["W_pm_max_m3"], expected_w_pm_max)
+        self.assertEqual(point.metrics["W_pm_max_temperature_C"], -50.0)
         self.assertAlmostEqual(point.metrics["relative_l_m_deviation_plus50"], 0.2)
         row = point.to_row()
-        self.assertAlmostEqual(row[ZB5_CRITERION_NAME], 1.2)
+        self.assertAlmostEqual(row[ZB5_CRITERION_NAME], 0.2 * expected_w_pm_max)
         self.assertTrue(
             all(row[f"target_reached_{stage}"] for stage in ZB5_STAGE_NAMES)
         )
@@ -342,6 +356,8 @@ class ZB5OptimizerTests(unittest.TestCase):
 
         self.assertIsNone(point.metrics["Z_B5"])
         self.assertIsNone(point.metrics["abs_Z_B5"])
+        self.assertIsNone(point.metrics["W_pm_max_m3"])
+        self.assertFalse(point.constraint_flags["w_pm_max_defined"])
         self.assertFalse(point.constraint_flags["z_b5_defined"])
 
     def test_zb5_save_creates_separate_summary_and_log(self) -> None:
@@ -362,7 +378,18 @@ class ZB5OptimizerTests(unittest.TestCase):
             self.assertTrue((output / "Tables" / "final_summary_Z_B5.csv").is_file())
             self.assertTrue((output / "Tables" / "pair_screening_Z_B5.csv").is_file())
             self.assertTrue((output / "Tables" / "triplet_screening_Z_B5.csv").is_file())
-            self.assertTrue((output / "Other" / "Z_B5_run.log").is_file())
+            run_log = output / "Other" / "Z_B5_run.log"
+            self.assertTrue(run_log.is_file())
+            run_log_text = run_log.read_text(encoding="utf-8")
+            self.assertIn("criterion=Z_B5", run_log_text)
+            self.assertIn("formula=", run_log_text)
+            self.assertIn("criterion_units=m3", run_log_text)
+            self.assertIn(
+                "diagnostic_fields=J_T_length,L_max_m,L_max_temperature_C,W_0_m3,W_pm_max_m3,W_pm_max_temperature_C",
+                run_log_text,
+            )
+            self.assertIn("delta_range_kg_m3=(200.0, 850.0)", run_log_text)
+            self.assertIn("delta_step_kg_m3=25.0", run_log_text)
             self.assertTrue((output / "Graphs" / "best_three_component_Z_B5_map.png").is_file())
 
 

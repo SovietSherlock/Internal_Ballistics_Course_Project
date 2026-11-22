@@ -1,6 +1,18 @@
 {
   "criterion": "Z_B5",
-  "formula": "(l_m_minus50 - l_m_plus50) / l_m_plus20",
+  "formula": "J_T_length * W_pm_max_m3",
+  "volume_formula": "W_pm(T) = W_0_m3 + S_m2 * l_m(T)",
+  "chamber_volume_formula": "W_0_m3 = q * (omega/q) / Delta",
+  "bore_area_formula": "S_m2 = pi * n_S * d^2 / 4",
+  "criterion_units": "m3",
+  "diagnostic_fields": [
+    "J_T_length",
+    "L_max_m",
+    "L_max_temperature_C",
+    "W_0_m3",
+    "W_pm_max_m3",
+    "W_pm_max_temperature_C"
+  ],
   "temperatures_C": [
     -50.0,
     20.0,
@@ -42,11 +54,14 @@
       850.0
     ],
     "omega_over_q_range": [
-      0.15,
-      0.5
+      0.075,
+      0.425
     ],
     "omega_over_q_step": 0.025,
     "omega_over_q_values": [
+      0.075,
+      0.1,
+      0.125,
       0.15,
       0.175,
       0.2,
@@ -58,10 +73,7 @@
       0.35,
       0.375,
       0.4,
-      0.425,
-      0.45,
-      0.475,
-      0.5
+      0.425
     ],
     "alpha_range": [
       0.0,
@@ -70,6 +82,7 @@
     "alpha_step": 0.002,
     "alpha_final_step": 0.002,
     "temperatures_K": [
+      223.15,
       293.15,
       323.15
     ],
@@ -88,88 +101,821 @@
     "screening_dt_s": 2e-06
   },
   "top_powders": [
-    "ВУ фл",
     "СФ 033",
-    "ВТ",
-    "ВТМ",
-    "5/1",
-    "4/1",
-    "4/7 ПТ-3 фл",
     "5/7 в/а",
+    "ВУ фл",
+    "5/1",
+    "ВТМ",
+    "ВТ",
+    "4/1",
     "4/7",
-    "4/7 Ц гр",
     "4/7 св",
-    "5/7 н/а",
-    "ВТХ-20",
+    "4/7 ПТ-3 фл",
     "5/7 св",
     "4/1 фл",
+    "4/7 Ц гр",
     "5/7 Ц фл",
-    "4/7 фл ВБП",
+    "5/7 н/а",
     "7/1",
+    "4/7 фл ВБП",
     "6/7 фл",
-    "6/7 фл В БП",
     "6/7 П-5 БП фл",
+    "6/7 фл В БП",
+    "6/7 БП гр",
     "8/7",
     "6/7 гр",
     "7/7",
-    "6/7 БП гр"
+    "7/1 фл БП"
   ],
   "screening_count": 102,
-  "single_results_count": 25,
+  "single_results_count": 10,
+  "pair_screening_count": 300,
+  "candidate_pairs_count": 50,
+  "ranked_pairs_count": 40,
+  "random_pairs_count": 10,
   "fast_pairs_count": 50,
   "final_pairs_count": 10,
-  "fast_triplets_count": 50,
+  "triplet_screening_count": 2300,
+  "candidate_triplets_count": 100,
+  "pair_screening_probes_per_candidate": 60,
+  "triplet_screening_probes_per_candidate": 120,
+  "ranked_triplets_count": 80,
+  "random_triplets_count": 20,
+  "fast_triplets_count": 100,
   "final_triplets_count": 10,
-  "cache_size": 29498,
-  "execution_time_s": 947.4837486000033,
+  "candidate_pairs": [
+    [
+      "СФ 033",
+      "4/1"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр"
+    ],
+    [
+      "СФ 033",
+      "4/7 св"
+    ],
+    [
+      "СФ 033",
+      "4/7 фл ВБП"
+    ],
+    [
+      "СФ 033",
+      "5/1"
+    ],
+    [
+      "СФ 033",
+      "5/7 Ц фл"
+    ],
+    [
+      "СФ 033",
+      "5/7 в/а"
+    ],
+    [
+      "СФ 033",
+      "5/7 н/а"
+    ],
+    [
+      "СФ 033",
+      "5/7 св"
+    ],
+    [
+      "СФ 033",
+      "6/7 БП гр"
+    ],
+    [
+      "СФ 033",
+      "6/7 П-5 БП фл"
+    ],
+    [
+      "СФ 033",
+      "6/7 гр"
+    ],
+    [
+      "СФ 033",
+      "6/7 фл"
+    ],
+    [
+      "СФ 033",
+      "6/7 фл В БП"
+    ],
+    [
+      "СФ 033",
+      "7/1"
+    ],
+    [
+      "СФ 033",
+      "7/1 фл БП"
+    ],
+    [
+      "СФ 033",
+      "7/7"
+    ],
+    [
+      "СФ 033",
+      "8/7"
+    ],
+    [
+      "СФ 033",
+      "ВТ"
+    ],
+    [
+      "СФ 033",
+      "ВТМ"
+    ],
+    [
+      "СФ 033",
+      "ВУ фл"
+    ],
+    [
+      "5/7 в/а",
+      "4/1"
+    ],
+    [
+      "5/7 в/а",
+      "4/1 фл"
+    ],
+    [
+      "5/7 в/а",
+      "4/7"
+    ],
+    [
+      "5/7 в/а",
+      "4/7 ПТ-3 фл"
+    ],
+    [
+      "5/7 в/а",
+      "4/7 Ц гр"
+    ],
+    [
+      "5/7 в/а",
+      "4/7 св"
+    ],
+    [
+      "5/7 в/а",
+      "4/7 фл ВБП"
+    ],
+    [
+      "5/7 в/а",
+      "5/1"
+    ],
+    [
+      "5/7 в/а",
+      "5/7 Ц фл"
+    ],
+    [
+      "5/7 в/а",
+      "5/7 н/а"
+    ],
+    [
+      "5/7 в/а",
+      "5/7 св"
+    ],
+    [
+      "5/7 в/а",
+      "6/7 БП гр"
+    ],
+    [
+      "5/7 в/а",
+      "6/7 П-5 БП фл"
+    ],
+    [
+      "5/7 в/а",
+      "6/7 гр"
+    ],
+    [
+      "5/7 в/а",
+      "6/7 фл"
+    ],
+    [
+      "5/7 в/а",
+      "6/7 фл В БП"
+    ],
+    [
+      "4/1 фл",
+      "6/7 фл В БП"
+    ],
+    [
+      "ВУ фл",
+      "4/7 фл ВБП"
+    ],
+    [
+      "ВТМ",
+      "6/7 БП гр"
+    ],
+    [
+      "ВТМ",
+      "5/7 Ц фл"
+    ],
+    [
+      "4/7 Ц гр",
+      "6/7 фл"
+    ],
+    [
+      "5/7 в/а",
+      "ВТ"
+    ],
+    [
+      "4/1",
+      "6/7 фл В БП"
+    ],
+    [
+      "4/1",
+      "7/7"
+    ],
+    [
+      "6/7 фл В БП",
+      "6/7 БП гр"
+    ],
+    [
+      "ВТ",
+      "4/1"
+    ]
+  ],
+  "candidate_triplets": [
+    [
+      "СФ 033",
+      "4/1",
+      "4/1 фл"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "4/7"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "4/7 ПТ-3 фл"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "4/7 Ц гр"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "4/7 св"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "4/7 фл ВБП"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "5/7 Ц фл"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "5/7 н/а"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "5/7 св"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "6/7 БП гр"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "6/7 П-5 БП фл"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "6/7 гр"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "6/7 фл"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "6/7 фл В БП"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "7/1"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "7/1 фл БП"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "7/7"
+    ],
+    [
+      "СФ 033",
+      "4/1",
+      "8/7"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "4/7 Ц гр"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "4/7 фл ВБП"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "5/7 Ц фл"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "5/7 н/а"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "6/7 БП гр"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "6/7 П-5 БП фл"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "6/7 гр"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "6/7 фл"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "6/7 фл В БП"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "7/1"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "7/1 фл БП"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "7/7"
+    ],
+    [
+      "СФ 033",
+      "4/1 фл",
+      "8/7"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "4/1 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "4/7 ПТ-3 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "4/7 Ц гр"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "4/7 св"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "4/7 фл ВБП"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "5/7 Ц фл"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "5/7 н/а"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "5/7 св"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "6/7 БП гр"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "6/7 П-5 БП фл"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "6/7 гр"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "6/7 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "6/7 фл В БП"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "7/1"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "7/1 фл БП"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "7/7"
+    ],
+    [
+      "СФ 033",
+      "4/7",
+      "8/7"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "4/1 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "4/7 Ц гр"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "4/7 фл ВБП"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "5/7 Ц фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "5/7 н/а"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "5/7 св"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "6/7 БП гр"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "6/7 П-5 БП фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "6/7 гр"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "6/7 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "6/7 фл В БП"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "7/1"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "7/1 фл БП"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "7/7"
+    ],
+    [
+      "СФ 033",
+      "4/7 ПТ-3 фл",
+      "8/7"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "4/7 фл ВБП"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "5/7 Ц фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "5/7 н/а"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "6/7 БП гр"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "6/7 П-5 БП фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "6/7 гр"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "6/7 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "6/7 фл В БП"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "7/1"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "7/1 фл БП"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "7/7"
+    ],
+    [
+      "СФ 033",
+      "4/7 Ц гр",
+      "8/7"
+    ],
+    [
+      "СФ 033",
+      "4/7 св",
+      "4/1 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 св",
+      "4/7 ПТ-3 фл"
+    ],
+    [
+      "СФ 033",
+      "4/7 св",
+      "4/7 Ц гр"
+    ],
+    [
+      "СФ 033",
+      "4/7 св",
+      "4/7 фл ВБП"
+    ],
+    [
+      "СФ 033",
+      "4/7 св",
+      "5/7 Ц фл"
+    ],
+    [
+      "5/7 Ц фл",
+      "4/7 фл ВБП",
+      "6/7 фл В БП"
+    ],
+    [
+      "ВТ",
+      "5/7 св",
+      "6/7 фл"
+    ],
+    [
+      "5/7 в/а",
+      "5/7 Ц фл",
+      "6/7 гр"
+    ],
+    [
+      "4/1 фл",
+      "4/7 Ц гр",
+      "8/7"
+    ],
+    [
+      "4/7 Ц гр",
+      "7/1",
+      "4/7 фл ВБП"
+    ],
+    [
+      "5/7 в/а",
+      "4/7 фл ВБП",
+      "7/1 фл БП"
+    ],
+    [
+      "СФ 033",
+      "5/1",
+      "4/1"
+    ],
+    [
+      "4/7 св",
+      "4/1 фл",
+      "4/7 фл ВБП"
+    ],
+    [
+      "5/7 н/а",
+      "6/7 П-5 БП фл",
+      "6/7 гр"
+    ],
+    [
+      "7/1",
+      "4/7 фл ВБП",
+      "7/7"
+    ],
+    [
+      "ВТМ",
+      "4/7",
+      "6/7 гр"
+    ],
+    [
+      "ВТМ",
+      "5/7 св",
+      "6/7 фл"
+    ],
+    [
+      "4/7 ПТ-3 фл",
+      "5/7 св",
+      "8/7"
+    ],
+    [
+      "ВУ фл",
+      "ВТМ",
+      "7/7"
+    ],
+    [
+      "ВТ",
+      "6/7 гр",
+      "7/1 фл БП"
+    ],
+    [
+      "4/1",
+      "7/7",
+      "7/1 фл БП"
+    ],
+    [
+      "4/7",
+      "5/7 св",
+      "7/7"
+    ],
+    [
+      "ВТМ",
+      "4/1",
+      "4/7"
+    ],
+    [
+      "4/1 фл",
+      "8/7",
+      "6/7 гр"
+    ],
+    [
+      "5/7 в/а",
+      "4/1",
+      "5/7 св"
+    ]
+  ],
+  "cache_size": 152078,
+  "execution_time_s": 5072.95343020001,
   "final_summary": [
     {
       "status": "feasible",
       "feasible": true,
       "diagnostics": "",
-      "p_max_plus20_mpa": 255.60498334709314,
-      "p_muzzle_plus50_mpa": 98.05120771576343,
+      "p_max_plus20_mpa": 345.4274112597196,
+      "p_muzzle_plus50_mpa": 90.88226462147884,
       "v_mz_minus50_m_s": 700.0,
       "v_mz_plus20_m_s": 700.0,
       "v_mz_plus50_m_s": 700.0,
-      "l_m_minus50_m": 4.333535980346817,
-      "l_m_plus20_m": 4.181889954767332,
-      "l_m_plus50_m": 4.120005605568335,
-      "p_m_max_minus50_mpa": 249.34306039292787,
-      "p_m_max_plus20_mpa": 255.60498334709314,
-      "p_m_max_plus50_mpa": 258.2737899789178,
-      "eta_e_plus20": 0.012070605651411876,
-      "Z_B5": 0.0510607349997479,
-      "abs_Z_B5": 0.0510607349997479,
-      "W_pm_plus20_m3": 0.1610101696866133,
+      "l_m_minus50_m": 3.7767695970378767,
+      "l_m_plus20_m": 3.6161914129022104,
+      "l_m_plus50_m": 3.5505650632837336,
+      "p_m_max_minus50_mpa": 328.6065058013378,
+      "p_m_max_plus20_mpa": 345.4274112597196,
+      "p_m_max_plus50_mpa": 352.7566774837747,
+      "eta_e_plus20": 0.06629356813270092,
+      "Z_B5": 0.00494007463240629,
+      "abs_Z_B5": 0.00494007463240629,
+      "W_0_m3": 0.0396,
+      "W_pm_plus20_m3": 0.10820323022962772,
+      "W_pm_max_m3": 0.11124957951766873,
+      "W_pm_max_temperature_C": -50.0,
       "target_reached_minus50": true,
       "target_reached_plus20": true,
       "target_reached_plus50": true,
       "pressure_limit_passed": true,
+      "pressure_minus50_limit_passed": true,
+      "pressure_plus20_limit_passed": true,
+      "pressure_plus50_limit_passed": false,
       "muzzle_pressure_hot_limit_passed": true,
       "length_limit_passed": true,
       "burn_position_limit_passed": true,
-      "pressure_margin_mpa": 94.39501665290686,
-      "muzzle_pressure_hot_margin_mpa": 1.9487922842365748,
-      "length_margin_m": 3.4381100452326683,
-      "burn_position_margin": 0.5879293943485882,
-      "component_1": "ВТ",
+      "pressure_margin_mpa": 4.572588740280423,
+      "pressure_margin_minus50_mpa": 21.39349419866221,
+      "pressure_margin_plus20_mpa": 4.572588740280423,
+      "pressure_margin_plus50_mpa": -2.756677483774695,
+      "muzzle_pressure_hot_margin_mpa": 9.11773537852116,
+      "length_margin_m": 4.00380858709779,
+      "burn_position_margin": 0.533706431867299,
+      "component_1": "5/7 в/а",
       "alpha_1": 1.0,
       "mass_percent_1": 100.0,
-      "omega_1_kg": 16.335,
+      "omega_1_kg": 10.89,
       "component_2": "ДРП",
       "alpha_2": 0.0,
       "mass_percent_2": 0.0,
       "omega_2_kg": 0.0,
-      "powder_a": "ВТ",
+      "relative_l_m_deviation_minus50": 0.04440533307024054,
+      "W_pm_minus50_m3": 0.11124957951766873,
+      "relative_l_m_deviation_plus20": 0.0,
+      "relative_l_m_deviation_plus50": 0.018147919212552887,
+      "W_pm_plus50_m3": 0.10695822434970029,
+      "J_T_length": 0.04440533307024054,
+      "abs_J_T_length": 0.04440533307024054,
+      "L_max_m": 3.7767695970378767,
+      "l_m_max_m": 3.7767695970378767,
+      "L_max_temperature_C": -50.0,
+      "powder_a": "5/7 в/а",
       "powder_b": "ДРП",
-      "Delta_kg_m3": 200.0,
-      "omega_over_q": 0.375,
+      "Delta_kg_m3": 275.0,
+      "omega_over_q": 0.25,
       "alpha": 1.0,
-      "score": 0.0510607349997479,
+      "score": 0.00494007463240629,
       "constraint_violation": 0.0,
-      "generation": 0,
-      "source": "zb5_single_full_grid",
+      "generation": 4,
+      "source": "zb5_de_trial",
       "best": true,
       "mass_fractions": [
         1.0,
@@ -181,137 +927,410 @@
       ],
       "summary_category": "single_component",
       "component_count": 1,
-      "components": "ВТ",
+      "components": "5/7 в/а",
       "selected_feasible": true
     },
     {
       "status": "feasible",
       "feasible": true,
       "diagnostics": "",
-      "p_max_plus20_mpa": 224.5699463228302,
-      "p_muzzle_plus50_mpa": 99.39999654373662,
+      "p_max_plus20_mpa": 349.92390766012977,
+      "p_muzzle_plus50_mpa": 91.92448111402952,
       "v_mz_minus50_m_s": 700.0,
       "v_mz_plus20_m_s": 700.0,
       "v_mz_plus50_m_s": 700.0,
-      "l_m_minus50_m": 4.704955403814686,
-      "l_m_plus20_m": 4.55830386839893,
-      "l_m_plus50_m": 4.49866338898062,
-      "p_m_max_minus50_mpa": 217.16941779015804,
-      "p_m_max_plus20_mpa": 224.5699463228302,
-      "p_m_max_plus50_mpa": 227.67685653803485,
-      "eta_e_plus20": 0.038284609591604374,
-      "Z_B5": 0.04525631041497995,
-      "abs_Z_B5": 0.04525631041497995,
-      "W_pm_plus20_m3": 0.1953761662296528,
+      "l_m_minus50_m": 3.7298405338879843,
+      "l_m_plus20_m": 3.571494755108222,
+      "l_m_plus50_m": 3.5080200888085025,
+      "p_m_max_minus50_mpa": 333.0573345094164,
+      "p_m_max_plus20_mpa": 349.92390766012977,
+      "p_m_max_plus50_mpa": 356.9904770244058,
+      "eta_e_plus20": 0.06356568611126491,
+      "Z_B5": 0.004892888746068982,
+      "abs_Z_B5": 0.004892888746068982,
+      "W_0_m3": 0.0396,
+      "W_pm_plus20_m3": 0.1073552842126676,
+      "W_pm_max_m3": 0.110359282252915,
+      "W_pm_max_temperature_C": -50.0,
       "target_reached_minus50": true,
       "target_reached_plus20": true,
       "target_reached_plus50": true,
       "pressure_limit_passed": true,
+      "pressure_minus50_limit_passed": true,
+      "pressure_plus20_limit_passed": true,
+      "pressure_plus50_limit_passed": false,
       "muzzle_pressure_hot_limit_passed": true,
       "length_limit_passed": true,
       "burn_position_limit_passed": true,
-      "pressure_margin_mpa": 125.43005367716981,
-      "muzzle_pressure_hot_margin_mpa": 0.60000345626338,
-      "length_margin_m": 3.06169613160107,
-      "burn_position_margin": 0.5617153904083956,
-      "component_1": "ВУ фл",
-      "alpha_1": 0.582,
-      "mass_percent_1": 58.199999999999996,
-      "omega_1_kg": 12.67596,
-      "component_2": "ВТХ-20",
-      "alpha_2": 0.41800000000000004,
-      "mass_percent_2": 41.800000000000004,
-      "omega_2_kg": 9.104040000000001,
-      "powder_a": "ВУ фл",
-      "powder_b": "ВТХ-20",
-      "Delta_kg_m3": 200.0,
-      "omega_over_q": 0.5,
-      "alpha": 0.582,
-      "score": 0.04525631041497995,
+      "pressure_margin_mpa": 0.0760923398702289,
+      "pressure_margin_minus50_mpa": 16.94266549058358,
+      "pressure_margin_plus20_mpa": 0.0760923398702289,
+      "pressure_margin_plus50_mpa": -6.990477024405777,
+      "muzzle_pressure_hot_margin_mpa": 8.075518885970482,
+      "length_margin_m": 4.048505244891778,
+      "burn_position_margin": 0.5364343138887351,
+      "component_1": "СФ 033",
+      "alpha_1": 0.112,
+      "mass_percent_1": 11.200000000000001,
+      "omega_1_kg": 1.21968,
+      "component_2": "5/7 в/а",
+      "alpha_2": 0.888,
+      "mass_percent_2": 88.8,
+      "omega_2_kg": 9.67032,
+      "relative_l_m_deviation_minus50": 0.044335996448905346,
+      "W_pm_minus50_m3": 0.110359282252915,
+      "relative_l_m_deviation_plus20": 0.0,
+      "relative_l_m_deviation_plus50": 0.017772577212645597,
+      "W_pm_plus50_m3": 0.10615109819243321,
+      "J_T_length": 0.044335996448905346,
+      "abs_J_T_length": 0.044335996448905346,
+      "L_max_m": 3.7298405338879843,
+      "l_m_max_m": 3.7298405338879843,
+      "L_max_temperature_C": -50.0,
+      "powder_a": "СФ 033",
+      "powder_b": "5/7 в/а",
+      "Delta_kg_m3": 275.0,
+      "omega_over_q": 0.25,
+      "alpha": 0.112,
+      "score": 0.004892888746068982,
       "constraint_violation": 0.0,
-      "generation": 17,
-      "source": "zb5_de_trial",
+      "generation": 9,
+      "source": "hooke_jeeves",
       "best": true,
       "mass_fractions": [
-        0.582,
-        0.41800000000000004
+        0.112,
+        0.888
       ],
       "mass_percentages": [
-        58.199999999999996,
-        41.800000000000004
+        11.200000000000001,
+        88.8
       ],
       "summary_category": "two_component",
       "component_count": 2,
-      "components": "ВУ фл + ВТХ-20",
+      "components": "СФ 033 + 5/7 в/а",
       "selected_feasible": true
     },
     {
       "status": "feasible",
       "feasible": true,
       "diagnostics": "",
-      "p_max_plus20_mpa": 225.16238663094964,
-      "p_muzzle_plus50_mpa": 99.88007258734741,
+      "p_max_plus20_mpa": 349.94308960020135,
+      "p_muzzle_plus50_mpa": 99.99905375484241,
       "v_mz_minus50_m_s": 700.0,
       "v_mz_plus20_m_s": 700.0,
       "v_mz_plus50_m_s": 700.0,
-      "l_m_minus50_m": 4.6878319716683885,
-      "l_m_plus20_m": 4.542014151498013,
-      "l_m_plus50_m": 4.482723622938858,
-      "p_m_max_minus50_mpa": 217.75423386161052,
-      "p_m_max_plus20_mpa": 225.16238663094964,
-      "p_m_max_plus50_mpa": 228.27264717742696,
-      "eta_e_plus20": 0.038351621074862535,
-      "Z_B5": 0.04515801622103783,
-      "abs_Z_B5": 0.04515801622103783,
-      "W_pm_plus20_m3": 0.19506713192495811,
+      "l_m_minus50_m": 3.663844756013135,
+      "l_m_plus20_m": 3.5157079289188786,
+      "l_m_plus50_m": 3.455232520742882,
+      "p_m_max_minus50_mpa": 341.46495151730807,
+      "p_m_max_plus20_mpa": 349.94308960020135,
+      "p_m_max_plus50_mpa": 353.63558247059797,
+      "eta_e_plus20": 0.044404919986325474,
+      "Z_B5": 0.004947712007301508,
+      "abs_Z_B5": 0.004947712007301508,
+      "W_0_m3": 0.04791600000000001,
+      "W_pm_plus20_m3": 0.11461294519134455,
+      "W_pm_max_m3": 0.11742326790224267,
+      "W_pm_max_temperature_C": -50.0,
       "target_reached_minus50": true,
       "target_reached_plus20": true,
       "target_reached_plus50": true,
       "pressure_limit_passed": true,
+      "pressure_minus50_limit_passed": true,
+      "pressure_plus20_limit_passed": true,
+      "pressure_plus50_limit_passed": false,
       "muzzle_pressure_hot_limit_passed": true,
       "length_limit_passed": true,
       "burn_position_limit_passed": true,
-      "pressure_margin_mpa": 124.83761336905036,
-      "muzzle_pressure_hot_margin_mpa": 0.11992741265258644,
-      "length_margin_m": 3.077985848501987,
-      "burn_position_margin": 0.5616483789251374,
-      "component_1": "ВУ фл",
-      "alpha_1": 0.576,
-      "mass_percent_1": 57.599999999999994,
-      "omega_1_kg": 12.54528,
-      "component_2": "СФ 033",
-      "alpha_2": 0.012,
-      "mass_percent_2": 1.2,
-      "omega_2_kg": 0.26136000000000004,
-      "component_3": "ВТХ-20",
-      "alpha_3": 0.41200000000000003,
-      "mass_percent_3": 41.2,
-      "omega_3_kg": 8.973360000000001,
-      "powder_a": "ВУ фл",
-      "powder_b": "СФ 033",
-      "Delta_kg_m3": 200.0,
-      "omega_over_q": 0.5,
-      "alpha": 0.576,
-      "score": 0.04515801622103783,
+      "pressure_margin_mpa": 0.05691039979865309,
+      "pressure_margin_minus50_mpa": 8.535048482691934,
+      "pressure_margin_plus20_mpa": 0.05691039979865309,
+      "pressure_margin_plus50_mpa": -3.635582470597967,
+      "muzzle_pressure_hot_margin_mpa": 0.0009462451575927844,
+      "length_margin_m": 4.1042920710811215,
+      "burn_position_margin": 0.5555950800136745,
+      "component_1": "СФ 033",
+      "alpha_1": 0.962,
+      "mass_percent_1": 96.2,
+      "omega_1_kg": 11.523798000000001,
+      "component_2": "4/7",
+      "alpha_2": 0.004,
+      "mass_percent_2": 0.4,
+      "omega_2_kg": 0.04791600000000001,
+      "component_3": "4/7 св",
+      "alpha_3": 0.03400000000000003,
+      "mass_percent_3": 3.400000000000003,
+      "omega_3_kg": 0.40728600000000037,
+      "relative_l_m_deviation_minus50": 0.04213570355937106,
+      "W_pm_minus50_m3": 0.11742326790224267,
+      "relative_l_m_deviation_plus20": 0.0,
+      "relative_l_m_deviation_plus50": 0.01720148812094119,
+      "W_pm_plus50_m3": 0.11346565848093257,
+      "J_T_length": 0.04213570355937106,
+      "abs_J_T_length": 0.04213570355937106,
+      "L_max_m": 3.663844756013135,
+      "l_m_max_m": 3.663844756013135,
+      "L_max_temperature_C": -50.0,
+      "powder_a": "СФ 033",
+      "powder_b": "4/7",
+      "Delta_kg_m3": 250.0,
+      "omega_over_q": 0.275,
+      "alpha": 0.962,
+      "score": 0.004947712007301508,
       "constraint_violation": 0.0,
-      "generation": 25,
-      "source": "zb5_de_trial",
+      "generation": 0,
+      "source": "hooke_jeeves",
       "best": true,
-      "powder_c": "ВТХ-20",
+      "powder_c": "4/7 св",
       "mass_fractions": [
-        0.576,
-        0.012,
-        0.41200000000000003
+        0.962,
+        0.004,
+        0.03400000000000003
       ],
       "mass_percentages": [
-        57.599999999999994,
-        1.2,
-        41.2
+        96.2,
+        0.4,
+        3.400000000000003
       ],
       "summary_category": "three_component",
       "component_count": 3,
-      "components": "ВУ фл + СФ 033 + ВТХ-20",
+      "components": "СФ 033 + 4/7 + 4/7 св",
       "selected_feasible": true
     }
-  ]
+  ],
+  "best_single_component": {
+    "status": "feasible",
+    "feasible": true,
+    "diagnostics": "",
+    "p_max_plus20_mpa": 345.4274112597196,
+    "p_muzzle_plus50_mpa": 90.88226462147884,
+    "v_mz_minus50_m_s": 700.0,
+    "v_mz_plus20_m_s": 700.0,
+    "v_mz_plus50_m_s": 700.0,
+    "l_m_minus50_m": 3.7767695970378767,
+    "l_m_plus20_m": 3.6161914129022104,
+    "l_m_plus50_m": 3.5505650632837336,
+    "p_m_max_minus50_mpa": 328.6065058013378,
+    "p_m_max_plus20_mpa": 345.4274112597196,
+    "p_m_max_plus50_mpa": 352.7566774837747,
+    "eta_e_plus20": 0.06629356813270092,
+    "Z_B5": 0.00494007463240629,
+    "abs_Z_B5": 0.00494007463240629,
+    "W_0_m3": 0.0396,
+    "W_pm_plus20_m3": 0.10820323022962772,
+    "W_pm_max_m3": 0.11124957951766873,
+    "W_pm_max_temperature_C": -50.0,
+    "target_reached_minus50": true,
+    "target_reached_plus20": true,
+    "target_reached_plus50": true,
+    "pressure_limit_passed": true,
+    "pressure_minus50_limit_passed": true,
+    "pressure_plus20_limit_passed": true,
+    "pressure_plus50_limit_passed": false,
+    "muzzle_pressure_hot_limit_passed": true,
+    "length_limit_passed": true,
+    "burn_position_limit_passed": true,
+    "pressure_margin_mpa": 4.572588740280423,
+    "pressure_margin_minus50_mpa": 21.39349419866221,
+    "pressure_margin_plus20_mpa": 4.572588740280423,
+    "pressure_margin_plus50_mpa": -2.756677483774695,
+    "muzzle_pressure_hot_margin_mpa": 9.11773537852116,
+    "length_margin_m": 4.00380858709779,
+    "burn_position_margin": 0.533706431867299,
+    "component_1": "5/7 в/а",
+    "alpha_1": 1.0,
+    "mass_percent_1": 100.0,
+    "omega_1_kg": 10.89,
+    "component_2": "ДРП",
+    "alpha_2": 0.0,
+    "mass_percent_2": 0.0,
+    "omega_2_kg": 0.0,
+    "relative_l_m_deviation_minus50": 0.04440533307024054,
+    "W_pm_minus50_m3": 0.11124957951766873,
+    "relative_l_m_deviation_plus20": 0.0,
+    "relative_l_m_deviation_plus50": 0.018147919212552887,
+    "W_pm_plus50_m3": 0.10695822434970029,
+    "J_T_length": 0.04440533307024054,
+    "abs_J_T_length": 0.04440533307024054,
+    "L_max_m": 3.7767695970378767,
+    "l_m_max_m": 3.7767695970378767,
+    "L_max_temperature_C": -50.0,
+    "powder_a": "5/7 в/а",
+    "powder_b": "ДРП",
+    "Delta_kg_m3": 275.0,
+    "omega_over_q": 0.25,
+    "alpha": 1.0,
+    "score": 0.00494007463240629,
+    "constraint_violation": 0.0,
+    "generation": 4,
+    "source": "zb5_de_trial",
+    "best": true,
+    "mass_fractions": [
+      1.0,
+      0.0
+    ],
+    "mass_percentages": [
+      100.0,
+      0.0
+    ]
+  },
+  "best_two_component": {
+    "status": "feasible",
+    "feasible": true,
+    "diagnostics": "",
+    "p_max_plus20_mpa": 349.92390766012977,
+    "p_muzzle_plus50_mpa": 91.92448111402952,
+    "v_mz_minus50_m_s": 700.0,
+    "v_mz_plus20_m_s": 700.0,
+    "v_mz_plus50_m_s": 700.0,
+    "l_m_minus50_m": 3.7298405338879843,
+    "l_m_plus20_m": 3.571494755108222,
+    "l_m_plus50_m": 3.5080200888085025,
+    "p_m_max_minus50_mpa": 333.0573345094164,
+    "p_m_max_plus20_mpa": 349.92390766012977,
+    "p_m_max_plus50_mpa": 356.9904770244058,
+    "eta_e_plus20": 0.06356568611126491,
+    "Z_B5": 0.004892888746068982,
+    "abs_Z_B5": 0.004892888746068982,
+    "W_0_m3": 0.0396,
+    "W_pm_plus20_m3": 0.1073552842126676,
+    "W_pm_max_m3": 0.110359282252915,
+    "W_pm_max_temperature_C": -50.0,
+    "target_reached_minus50": true,
+    "target_reached_plus20": true,
+    "target_reached_plus50": true,
+    "pressure_limit_passed": true,
+    "pressure_minus50_limit_passed": true,
+    "pressure_plus20_limit_passed": true,
+    "pressure_plus50_limit_passed": false,
+    "muzzle_pressure_hot_limit_passed": true,
+    "length_limit_passed": true,
+    "burn_position_limit_passed": true,
+    "pressure_margin_mpa": 0.0760923398702289,
+    "pressure_margin_minus50_mpa": 16.94266549058358,
+    "pressure_margin_plus20_mpa": 0.0760923398702289,
+    "pressure_margin_plus50_mpa": -6.990477024405777,
+    "muzzle_pressure_hot_margin_mpa": 8.075518885970482,
+    "length_margin_m": 4.048505244891778,
+    "burn_position_margin": 0.5364343138887351,
+    "component_1": "СФ 033",
+    "alpha_1": 0.112,
+    "mass_percent_1": 11.200000000000001,
+    "omega_1_kg": 1.21968,
+    "component_2": "5/7 в/а",
+    "alpha_2": 0.888,
+    "mass_percent_2": 88.8,
+    "omega_2_kg": 9.67032,
+    "relative_l_m_deviation_minus50": 0.044335996448905346,
+    "W_pm_minus50_m3": 0.110359282252915,
+    "relative_l_m_deviation_plus20": 0.0,
+    "relative_l_m_deviation_plus50": 0.017772577212645597,
+    "W_pm_plus50_m3": 0.10615109819243321,
+    "J_T_length": 0.044335996448905346,
+    "abs_J_T_length": 0.044335996448905346,
+    "L_max_m": 3.7298405338879843,
+    "l_m_max_m": 3.7298405338879843,
+    "L_max_temperature_C": -50.0,
+    "powder_a": "СФ 033",
+    "powder_b": "5/7 в/а",
+    "Delta_kg_m3": 275.0,
+    "omega_over_q": 0.25,
+    "alpha": 0.112,
+    "score": 0.004892888746068982,
+    "constraint_violation": 0.0,
+    "generation": 9,
+    "source": "hooke_jeeves",
+    "best": true,
+    "mass_fractions": [
+      0.112,
+      0.888
+    ],
+    "mass_percentages": [
+      11.200000000000001,
+      88.8
+    ]
+  },
+  "best_three_component": {
+    "status": "feasible",
+    "feasible": true,
+    "diagnostics": "",
+    "p_max_plus20_mpa": 349.94308960020135,
+    "p_muzzle_plus50_mpa": 99.99905375484241,
+    "v_mz_minus50_m_s": 700.0,
+    "v_mz_plus20_m_s": 700.0,
+    "v_mz_plus50_m_s": 700.0,
+    "l_m_minus50_m": 3.663844756013135,
+    "l_m_plus20_m": 3.5157079289188786,
+    "l_m_plus50_m": 3.455232520742882,
+    "p_m_max_minus50_mpa": 341.46495151730807,
+    "p_m_max_plus20_mpa": 349.94308960020135,
+    "p_m_max_plus50_mpa": 353.63558247059797,
+    "eta_e_plus20": 0.044404919986325474,
+    "Z_B5": 0.004947712007301508,
+    "abs_Z_B5": 0.004947712007301508,
+    "W_0_m3": 0.04791600000000001,
+    "W_pm_plus20_m3": 0.11461294519134455,
+    "W_pm_max_m3": 0.11742326790224267,
+    "W_pm_max_temperature_C": -50.0,
+    "target_reached_minus50": true,
+    "target_reached_plus20": true,
+    "target_reached_plus50": true,
+    "pressure_limit_passed": true,
+    "pressure_minus50_limit_passed": true,
+    "pressure_plus20_limit_passed": true,
+    "pressure_plus50_limit_passed": false,
+    "muzzle_pressure_hot_limit_passed": true,
+    "length_limit_passed": true,
+    "burn_position_limit_passed": true,
+    "pressure_margin_mpa": 0.05691039979865309,
+    "pressure_margin_minus50_mpa": 8.535048482691934,
+    "pressure_margin_plus20_mpa": 0.05691039979865309,
+    "pressure_margin_plus50_mpa": -3.635582470597967,
+    "muzzle_pressure_hot_margin_mpa": 0.0009462451575927844,
+    "length_margin_m": 4.1042920710811215,
+    "burn_position_margin": 0.5555950800136745,
+    "component_1": "СФ 033",
+    "alpha_1": 0.962,
+    "mass_percent_1": 96.2,
+    "omega_1_kg": 11.523798000000001,
+    "component_2": "4/7",
+    "alpha_2": 0.004,
+    "mass_percent_2": 0.4,
+    "omega_2_kg": 0.04791600000000001,
+    "component_3": "4/7 св",
+    "alpha_3": 0.03400000000000003,
+    "mass_percent_3": 3.400000000000003,
+    "omega_3_kg": 0.40728600000000037,
+    "relative_l_m_deviation_minus50": 0.04213570355937106,
+    "W_pm_minus50_m3": 0.11742326790224267,
+    "relative_l_m_deviation_plus20": 0.0,
+    "relative_l_m_deviation_plus50": 0.01720148812094119,
+    "W_pm_plus50_m3": 0.11346565848093257,
+    "J_T_length": 0.04213570355937106,
+    "abs_J_T_length": 0.04213570355937106,
+    "L_max_m": 3.663844756013135,
+    "l_m_max_m": 3.663844756013135,
+    "L_max_temperature_C": -50.0,
+    "powder_a": "СФ 033",
+    "powder_b": "4/7",
+    "Delta_kg_m3": 250.0,
+    "omega_over_q": 0.275,
+    "alpha": 0.962,
+    "score": 0.004947712007301508,
+    "constraint_violation": 0.0,
+    "generation": 0,
+    "source": "hooke_jeeves",
+    "best": true,
+    "powder_c": "4/7 св",
+    "mass_fractions": [
+      0.962,
+      0.004,
+      0.03400000000000003
+    ],
+    "mass_percentages": [
+      96.2,
+      0.4,
+      3.400000000000003
+    ]
+  }
 }

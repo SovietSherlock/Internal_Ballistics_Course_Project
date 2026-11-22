@@ -1,11 +1,27 @@
 criterion=Z_B5
+formula=J_T_length * W_pm_max_m3
+volume_formula=W_pm(T)=W_0_m3+S_m2*l_m(T)
+chamber_volume_formula=W_0_m3=q*(omega/q)/Delta
+bore_area_formula=S_m2=pi*n_S*d^2/4
+criterion_units=m3
+diagnostic_fields=J_T_length,L_max_m,L_max_temperature_C,W_0_m3,W_pm_max_m3,W_pm_max_temperature_C
 temperatures_C=(-50.0, 20.0, 50.0)
+delta_range_kg_m3=(200.0, 850.0)
+delta_step_kg_m3=25.0
+charge_ratio_range=(0.075, 0.425)
+charge_ratio_step=0.025
 screening_count=102
 top_powders=25
-single_results=25
+single_results=10
+pair_screening=300
+ranked_pairs=40
+random_pairs=10
 fast_pairs=50
 final_pairs=10
-fast_triplets=50
+triplet_screening=2300
+ranked_triplets=80
+random_triplets=20
+fast_triplets=100
 final_triplets=10
-cache_size=29498
-execution_time_s=947.4837486000033
+cache_size=152078
+execution_time_s=5072.95343020001

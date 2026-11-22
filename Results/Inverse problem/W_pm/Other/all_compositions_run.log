@@ -1,0 +1,15 @@
+screening_count=102
+top_powders=25
+single_results=10
+pair_screening=300
+ranked_pairs=40
+random_pairs=10
+fast_pairs=50
+final_pairs=10
+triplet_screening=2300
+ranked_triplets=80
+random_triplets=20
+fast_triplets=100
+final_triplets=10
+cache_size=150245
+execution_time_s=5933.682636600046
