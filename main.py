@@ -17,13 +17,18 @@ class ConsoleProgressReporter:
         "screening": "Screening порохов",
         "pair_screening": "Screening пар",
         "triplet_screening": "Screening троек",
-        "single_de": "Уточнение одиночных составов",
+        "single_de": "Fast DE по чистым порошкам",
+        "single_fast": "Fast DE по чистым порошкам",
+        "single_final": "Подробная DE по чистым порошкам",
         "fast_de": "Fast DE по парам",
         "fast_pairs": "Fast DE по парам",
         "fast_triplets": "Fast DE по тройкам",
         "final_de": "Финальный DE",
         "final_pairs": "Финальный DE по парам",
         "final_triplets": "Финальный DE по тройкам",
+        "precision_single": "Точное уточнение чистых порошков",
+        "precision_pair": "Точное уточнение пар",
+        "precision_triplet": "Точное уточнение троек",
         "de": "DE поколения",
         "maps": "Карты смеси",
         "final_maps": "Итоговые карты состава",
@@ -202,61 +207,109 @@ def build_parser() -> argparse.ArgumentParser:
         "--screen-top-n",
         type=int,
         default=25,
-        help="сколько лучших чистых порохов оставить после screening",
+        help="сколько порошков оставить для формирования пар и троек",
     )
     parser.add_argument(
         "--single-fast-limit",
         type=int,
-        default=10,
-        help="сколько лучших чистых порохов уточнять быстрым DE",
+        default=102,
+        help="сколько чистых порошков направить в Fast DE batch",
     )
     parser.add_argument(
         "--fast-pair-limit",
         type=int,
-        default=50,
-        help="максимальное число пар для сокращённого DE",
+        default=300,
+        help="максимальное число пар для Fast DE batch",
     )
     parser.add_argument(
         "--final-pair-limit",
         type=int,
-        default=10,
-        help="максимальное число пар для точного DE",
+        default=60,
+        help="максимальное число пар для подробной DE",
     )
     parser.add_argument(
         "--fast-triplet-limit",
         type=int,
-        default=None,
-        help="максимальное число троек для сокращённого DE после screening",
+        default=2300,
+        help="максимальное число троек для Fast DE batch",
     )
     parser.add_argument(
         "--pair-screen-ranked-limit",
         type=int,
         default=40,
-        help="сколько лучших пар после screening направить в быстрый DE",
+        help="устаревший параметр standalone screening пар",
     )
     parser.add_argument(
         "--pair-screen-random-limit",
         type=int,
         default=10,
-        help="сколько случайных пар добавить к ranked-кандидатам",
+        help="устаревший параметр случайного отбора пар",
     )
     parser.add_argument(
         "--triplet-screen-ranked-limit",
         type=int,
         default=80,
-        help="сколько лучших троек после screening направить в быстрый DE",
+        help="устаревший параметр standalone screening троек",
     )
     parser.add_argument(
         "--triplet-screen-random-limit",
         type=int,
         default=20,
-        help="сколько случайных троек добавить к ranked-кандидатам",
+        help="устаревший параметр случайного отбора троек",
     )
     parser.add_argument(
         "--final-triplet-limit",
         type=int,
-        default=10,
-        help="максимальное число троек для точного DE",
+        default=200,
+        help="максимальное число троек для подробной DE",
+    )
+    parser.add_argument(
+        "--single-final-top",
+        type=int,
+        default=15,
+        help="число лучших порошков для подробной DE",
+    )
+    parser.add_argument(
+        "--single-final-stride",
+        type=int,
+        default=17,
+        help="шаг отбора оставшихся порошков для подробной DE",
+    )
+    parser.add_argument(
+        "--pair-powder-stride",
+        type=int,
+        default=4,
+        help="шаг выбора марок для списка пар и троек",
+    )
+    parser.add_argument(
+        "--pair-final-top",
+        type=int,
+        default=45,
+        help="число лучших пар для подробной DE",
+    )
+    parser.add_argument(
+        "--pair-final-stride",
+        type=int,
+        default=17,
+        help="шаг отбора оставшихся пар для подробной DE",
+    )
+    parser.add_argument(
+        "--triplet-final-top",
+        type=int,
+        default=135,
+        help="число лучших троек для подробной DE",
+    )
+    parser.add_argument(
+        "--triplet-final-stride",
+        type=int,
+        default=33,
+        help="шаг отбора оставшихся троек для подробной DE",
+    )
+    parser.add_argument(
+        "--precision-top-per-category",
+        type=int,
+        default=3,
+        help="число финальных кандидатов каждой категории для точного уточнения",
     )
     parser.add_argument(
         "--no-save",
@@ -307,43 +360,51 @@ def main(argv: list[str] | None = None) -> int:
                     "--all-compositions нельзя совмещать с --powder-c, --all-pairs или --pair-file"
                 )
             print("Сценарий: полный batch для 1-, 2- и 3-компонентных составов")
-            fast_triplet_limit = (
-                args.fast_triplet_limit
-                if args.fast_triplet_limit is not None
-                else args.triplet_screen_ranked_limit + args.triplet_screen_random_limit
-            )
             print(
-                f"Screening: top-{args.screen_top_n}; "
-                f"fast singles={args.single_fast_limit}; "
-                f"fast pairs={args.fast_pair_limit}; fast triplets={fast_triplet_limit}; "
-                f"pair ranked/random={args.pair_screen_ranked_limit}/{args.pair_screen_random_limit}; "
-                f"triplet ranked/random={args.triplet_screen_ranked_limit}/{args.triplet_screen_random_limit}; "
-                f"final pairs={args.final_pair_limit}; final triplets={args.final_triplet_limit}"
+                f"Fast DE: singles={args.single_fast_limit}, pairs={args.fast_pair_limit}, "
+                f"triplets={args.fast_triplet_limit}; "
+                f"Final DE: singles top/stride={args.single_final_top}/{args.single_final_stride}, "
+                f"pairs top/stride={args.pair_final_top}/{args.pair_final_stride}, "
+                f"triplets top/stride={args.triplet_final_top}/{args.triplet_final_stride}; "
+                f"limits pairs/triplets={args.final_pair_limit}/{args.final_triplet_limit}; "
+                f"precision top/category={args.precision_top_per_category}"
             )
             batch = run_all_compositions_optimization(
                 config=config,
                 screen_top_n=args.screen_top_n,
                 single_fast_limit=args.single_fast_limit,
                 fast_pair_limit=args.fast_pair_limit,
-                fast_triplet_limit=fast_triplet_limit,
+                fast_triplet_limit=args.fast_triplet_limit,
                 pair_screen_ranked_limit=args.pair_screen_ranked_limit,
                 pair_screen_random_limit=args.pair_screen_random_limit,
                 triplet_screen_ranked_limit=args.triplet_screen_ranked_limit,
                 triplet_screen_random_limit=args.triplet_screen_random_limit,
                 final_pair_limit=args.final_pair_limit,
                 final_triplet_limit=args.final_triplet_limit,
+                single_final_top=args.single_final_top,
+                single_final_stride=args.single_final_stride,
+                pair_powder_stride=args.pair_powder_stride,
+                pair_final_top=args.pair_final_top,
+                pair_final_stride=args.pair_final_stride,
+                triplet_final_top=args.triplet_final_top,
+                triplet_final_stride=args.triplet_final_stride,
+                precision_top_per_category=args.precision_top_per_category,
                 progress_callback=progress,
             )
             progress.finish()
             print(
-                f"Screening: {len(batch.screening.results)} порохов, "
-                f"оставлено {len(batch.screening.top_powders)}"
+                f"Fast DE: {len(batch.single_results)} порошков, "
+                f"{len(batch.fast_pair_results)} пар, {len(batch.fast_triplet_results)} троек; "
+                f"выбрано порошков для комбинаций: {len(batch.screening.top_powders)}"
             )
             print(
-                f"Одиночные: {len(batch.single_results)}; "
-                f"screening пар/троек={len(batch.pair_screening_results)}/{len(batch.triplet_screening_results)}; "
-                f"пары fast/final={len(batch.fast_pair_results)}/{len(batch.final_pair_results)}; "
-                f"тройки fast/final={len(batch.fast_triplet_results)}/{len(batch.final_triplet_results)}; "
+                f"Подробная DE: singles={len(batch.final_single_results)}, "
+                f"pairs={len(batch.final_pair_results)}, "
+                f"triplets={len(batch.final_triplet_results)}; "
+                f"precision: singles/pairs/triplets="
+                f"{len(batch.precision_single_results)}/"
+                f"{len(batch.precision_pair_results)}/"
+                f"{len(batch.precision_triplet_results)}; "
                 f"cache={batch.cache_size}"
             )
             print(f"Общее время: {batch.execution_time_s:.3f} с")

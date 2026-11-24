@@ -329,6 +329,7 @@ class InverseOptimizerTests(unittest.TestCase):
                 ("A", "B", "C", "D"),
                 config,
                 screen_top_n=3,
+                single_fast_limit=3,
                 fast_pair_limit=1,
                 fast_triplet_limit=1,
                 final_pair_limit=1,
@@ -336,7 +337,8 @@ class InverseOptimizerTests(unittest.TestCase):
                 progress_callback=progress,
             )
         self.assertEqual(len(result.single_results), 3)
-        self.assertEqual(len(result.pair_screening_results), 3)
+        self.assertEqual(len(result.final_single_results), 3)
+        self.assertEqual(len(result.pair_screening_results), 1)
         self.assertEqual(len(result.triplet_screening_results), 1)
         self.assertEqual(len(result.candidate_pairs), 1)
         self.assertEqual(len(result.candidate_triplets), 1)
@@ -344,20 +346,24 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertEqual(len(result.final_pair_results), 1)
         self.assertEqual(len(result.fast_triplet_results), 1)
         self.assertEqual(len(result.final_triplet_results), 1)
+        self.assertEqual(len(result.precision_single_results), 3)
+        self.assertEqual(len(result.precision_pair_results), 1)
+        self.assertEqual(len(result.precision_triplet_results), 1)
         self.assertIsNotNone(result.best_single_candidate)
         self.assertIsNotNone(result.best_two_candidate)
         self.assertIsNotNone(result.best_three_candidate)
         self.assertTrue(
-            {
-                "single_de",
-                "pair_screening",
-                "fast_pairs",
-                "final_pairs",
-                "triplet_screening",
-                "fast_triplets",
-                "final_triplets",
-            }.issubset(progress_events)
-        )
+                {
+                    "single_final",
+                    "fast_pairs",
+                    "final_pairs",
+                    "fast_triplets",
+                    "final_triplets",
+                    "precision_single",
+                    "precision_pair",
+                    "precision_triplet",
+                }.issubset(progress_events)
+            )
         summary_rows = result.final_summary_rows()
         self.assertEqual(
             {row["summary_category"] for row in summary_rows},
@@ -422,7 +428,7 @@ class InverseOptimizerTests(unittest.TestCase):
                 ("A", "B", "C", "D"),
                 config,
                 screen_top_n=3,
-                single_fast_limit=2,
+                single_fast_limit=3,
                 fast_pair_limit=1,
                 fast_triplet_limit=1,
                 final_pair_limit=1,
@@ -430,9 +436,17 @@ class InverseOptimizerTests(unittest.TestCase):
             )
             with TemporaryDirectory() as directory:
                 output = save_all_compositions_optimization(result, Path(directory))
-                self.assertTrue((output / "Graphs" / "best_single_component_map.png").is_file())
-                self.assertTrue((output / "Graphs" / "best_two_component_map.png").is_file())
-                self.assertTrue((output / "Graphs" / "best_three_component_map.png").is_file())
+                graph_names = (
+                    "best_single_component_de_map.png",
+                    "best_two_component_de_map.png",
+                    "best_three_component_de_map.png",
+                    "best_single_component_precision_map.png",
+                    "best_two_component_precision_map.png",
+                    "best_three_component_precision_map.png",
+                )
+                for name in graph_names:
+                    self.assertTrue((output / "Graphs" / name).is_file(), name)
+                self.assertEqual(len(list((output / "Graphs").glob("best_*_map.png"))), 6)
                 summary = (output / "Tables" / "final_summary.csv").read_text(encoding="utf-8")
                 self.assertIn("0.", summary)
 
