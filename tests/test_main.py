@@ -30,10 +30,13 @@ class ConsoleProgressReporterTests(unittest.TestCase):
             reporter("single_de", 0, 102)
             reporter("single_de", 1, 102)
 
-        lines = stream.getvalue().splitlines()
+        # Не используем splitlines(): ANSI-последовательность содержит ``\r``
+        # как управляющий символ возврата курсора, а не разделитель записей.
+        lines = stream.getvalue().split("\n")[:-1]
         self.assertEqual(len(lines), 2)
         self.assertIn("Fast DE по чистым порошкам", lines[0])
         self.assertIn("0/102", lines[0])
+        self.assertIn("\x1b[1A\r\x1b[2K", lines[1])
         self.assertIn("1/102", lines[1])
 
     def test_tty_mode_keeps_single_line_progressbar(self) -> None:

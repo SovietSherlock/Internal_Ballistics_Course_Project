@@ -60,6 +60,7 @@ class ConsoleProgressReporter:
         # обновление отдельной строкой; в интерактивном терминале сохраняем
         # компактный однострочный progressbar.
         self.line_mode = not bool(getattr(sys.stdout, "isatty", lambda: False)())
+        self.pipe_progress_rendered = False
 
     def __call__(
         self,
@@ -73,6 +74,7 @@ class ConsoleProgressReporter:
             self.finish()
             self.stage = stage
             self.stage_started = time.perf_counter()
+            self.pipe_progress_rendered = False
         self.active = True
         details = details or {}
         total_safe = max(total, 0)
@@ -114,9 +116,16 @@ class ConsoleProgressReporter:
             + " | ".join(suffix)
         )
         if self.line_mode:
-            # Перевод строки необходим для немедленной передачи записи через
-            # PowerShell Tee-Object и одновременного сохранения в log-файл.
-            print(line, flush=True)
+            # Tee-Object передаёт записи построчно, поэтому перевод строки
+            # нужен для немедленного вывода. ANSI-последовательность перед
+            # последующими обновлениями возвращает курсор на предыдущую
+            # строку и очищает её: в терминале progressbar остаётся одним,
+            # а каждая запись при этом попадает в log-файл.
+            prefix = ""
+            if self.pipe_progress_rendered:
+                prefix = "\x1b[1A\r\x1b[2K"
+            print(prefix + line, flush=True)
+            self.pipe_progress_rendered = True
         else:
             padding = " " * max(0, self.last_render_length - len(line))
             print(
@@ -132,6 +141,7 @@ class ConsoleProgressReporter:
             print()
         self.active = False
         self.last_render_length = 0
+        self.pipe_progress_rendered = False
 
 
 def build_parser() -> argparse.ArgumentParser:
