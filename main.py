@@ -3,12 +3,80 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+from functools import wraps
 import importlib.metadata
 import sys
 import time
 from pathlib import Path
 
 from direct_problem import reference_test_input, run_direct_problem, save_direct_result
+
+
+class _TerminalLogStream:
+    """Дублировать stdout/stderr в файл, сохраняя подключение к TTY.
+
+    PowerShell ``Tee-Object`` превращает вывод дочернего процесса в
+    построчный pipe, из-за чего ``\r`` не обновляет progressbar. Этот адаптер
+    работает внутри Python: терминальный поток остаётся TTY, а копия вывода
+    записывается в отдельный файл.
+    """
+
+    def __init__(self, terminal: object, log_file: object) -> None:
+        self.terminal = terminal
+        self.log_file = log_file
+
+    def write(self, data: str) -> int:
+        """Записать данные в терминал и нормализованную копию в лог."""
+        written = self.terminal.write(data)
+        # В логах progressbar каждая перерисовка начинается с новой строки,
+        # чтобы файл оставался читаемым, хотя в терминале используется ``\r``.
+        self.log_file.write(data.replace("\r", "\n"))
+        if "\r" in data or "\n" in data:
+            self.flush()
+        return written
+
+    def flush(self) -> None:
+        """Синхронно сбросить терминальный и файловый буферы."""
+        self.terminal.flush()
+        self.log_file.flush()
+
+    def isatty(self) -> bool:
+        """Сообщить progressbar, что вывод по-прежнему идёт в терминал."""
+        return bool(getattr(self.terminal, "isatty", lambda: False)())
+
+    def __getattr__(self, name: str) -> object:
+        """Передать прочие атрибуты исходного терминального потока."""
+        return getattr(self.terminal, name)
+
+
+@contextmanager
+def _terminal_log(path: Path):
+    """Временно дублировать stdout и stderr в ``path`` без PowerShell pipe."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original_stdout = sys.stdout
+    original_stderr = sys.stderr
+    with path.open("w", encoding="utf-8") as log_file:
+        sys.stdout = _TerminalLogStream(original_stdout, log_file)  # type: ignore[assignment]
+        sys.stderr = _TerminalLogStream(original_stderr, log_file)  # type: ignore[assignment]
+        try:
+            yield
+        finally:
+            sys.stdout = original_stdout
+            sys.stderr = original_stderr
+
+
+def _with_terminal_log(function):
+    """Оборачивать CLI-вызов логированием, если задан ``--terminal-log``."""
+    @wraps(function)
+    def wrapped(argv: list[str] | None = None) -> int:
+        parsed_args = build_parser().parse_args(argv)
+        if parsed_args.terminal_log is None:
+            return function(argv)
+        with _terminal_log(parsed_args.terminal_log):
+            return function(argv)
+
+    return wrapped
 
 
 class ConsoleProgressReporter:
@@ -54,13 +122,11 @@ class ConsoleProgressReporter:
         self.active = False
         self.stage_started = time.perf_counter()
         self.last_render_length = 0
-        # PowerShell ``Tee-Object`` передаёт stdout построчно. При выводе в
-        # pipe символ ``\r`` не перерисовывает строку на экране, а удерживает
-        # весь progressbar до ближайшего ``\n``. В pipe печатаем каждое
-        # обновление отдельной строкой; в интерактивном терминале сохраняем
-        # компактный однострочный progressbar.
+        # При выводе в pipe progressbar не может надёжно перерисовывать строку:
+        # построчные оболочки обрабатывают ``\r`` как обычный символ. Поэтому
+        # pipe-режим является читаемым fallback с отдельной строкой, а для
+        # однострочного progressbar с логированием используется ``--terminal-log``.
         self.line_mode = not bool(getattr(sys.stdout, "isatty", lambda: False)())
-        self.pipe_progress_rendered = False
 
     def __call__(
         self,
@@ -74,7 +140,6 @@ class ConsoleProgressReporter:
             self.finish()
             self.stage = stage
             self.stage_started = time.perf_counter()
-            self.pipe_progress_rendered = False
         self.active = True
         details = details or {}
         total_safe = max(total, 0)
@@ -116,16 +181,7 @@ class ConsoleProgressReporter:
             + " | ".join(suffix)
         )
         if self.line_mode:
-            # Tee-Object передаёт записи построчно, поэтому перевод строки
-            # нужен для немедленного вывода. ANSI-последовательность перед
-            # последующими обновлениями возвращает курсор на предыдущую
-            # строку и очищает её: в терминале progressbar остаётся одним,
-            # а каждая запись при этом попадает в log-файл.
-            prefix = ""
-            if self.pipe_progress_rendered:
-                prefix = "\x1b[1A\r\x1b[2K"
-            print(prefix + line, flush=True)
-            self.pipe_progress_rendered = True
+            print(line, flush=True)
         else:
             padding = " " * max(0, self.last_render_length - len(line))
             print(
@@ -141,7 +197,6 @@ class ConsoleProgressReporter:
             print()
         self.active = False
         self.last_render_length = 0
-        self.pipe_progress_rendered = False
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -213,6 +268,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="каталог для результатов sensitivity/inverse",
+    )
+    parser.add_argument(
+        "--terminal-log",
+        type=Path,
+        default=None,
+        help=(
+            "дублировать stdout/stderr в файл, сохраняя однострочный progressbar; "
+            "используется вместо PowerShell Tee-Object"
+        ),
     )
     parser.add_argument(
         "--verify-best",
@@ -341,6 +405,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+@_with_terminal_log
 def main(argv: list[str] | None = None) -> int:
     """Запустить выбранную воспроизводимую постановку."""
     args = build_parser().parse_args(argv)

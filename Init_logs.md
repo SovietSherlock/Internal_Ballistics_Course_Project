@@ -18,13 +18,15 @@
 Для одновременного сохранения вывода терминала в текстовый лог:
 
 ```powershell
+$terminalLog = 'Results\Inverse problem\terminal_single.log'
 .\.venv\Scripts\python.exe main.py `
   --mode inverse `
   --powder-a "17/7" `
   --powder-b "22/1 тр" `
   --workers 16 `
   --seed 17 `
-  --verify-best 2>&1 | Tee-Object -FilePath 'Results\Inverse problem\terminal_single.log'
+  --verify-best `
+  --terminal-log $terminalLog
 ```
 
 ## 2. Запуск трёхкомпонентной оптимизации
@@ -112,11 +114,11 @@ Fast DE по тройкам: [################------------] 1472/2300 (64.0%) ET
 Прогресс обновляется главным процессом по мере завершения задач. Рабочие
 процессы не печатают свои сообщения непосредственно в терминал, поэтому строки
 не перемешиваются. В обычном интерактивном терминале progressbar
-перерисовывает одну строку через `\r`. При запуске с `Tee-Object` stdout
-распознаётся как pipe: обновления передаются отдельными записями с немедленным
-`flush`, а ANSI-команды курсора возвращают курсор на предыдущую строку. Поэтому
-в терминале progressbar также отображается одной обновляемой строкой и
-одновременно сохраняется в `manual_all_compositions_terminal.log`.
+перерисовывает одну строку через `\r`. Для одновременного сохранения вывода
+используется параметр `--terminal-log`, который дублирует stdout/stderr внутри
+Python и сохраняет stdout подключённым к TTY. Поэтому progressbar остаётся
+одной обновляемой строкой и одновременно записывается в
+`manual_all_compositions_terminal.log`.
 
 ## 3. Быстрый проверочный запуск одной пары
 
@@ -182,11 +184,14 @@ New-Item -ItemType Directory -Force -Path (Split-Path $terminalLog) | Out-Null
   --final-pair-limit 60 `
   --final-triplet-limit 200 `
   --precision-top-per-category 3 `
-  --verify-best 2>&1 | Tee-Object -FilePath $terminalLog
+  --verify-best `
+  --terminal-log $terminalLog
 ```
 
 Команда запускает полный ручной расчёт и одновременно сохраняет весь вывод
-терминала в `manual_all_compositions_terminal.log`. Отдельный машинный лог
+терминала в `manual_all_compositions_terminal.log`. `Tee-Object` в этой команде
+не используется: он превращает stdout в построчный pipe и не может обновлять
+строку через `\r`. Отдельный машинный лог
 создаётся самой программой после сохранения результатов:
 
 ```text
@@ -353,7 +358,7 @@ Results/Inverse problem/W_pm/Other/manual_all_compositions_terminal.log
 `all_compositions_run.log` содержит компактную машинную сводку: версию
 алгоритма, количества результатов, время стадий, параметры precision и размер
 кэша. `manual_all_compositions_terminal.log` содержит полный stdout/stderr,
-полученный через PowerShell `Tee-Object`.
+дублированный встроенным параметром `--terminal-log` без построчного pipe.
 
 Если глобальный оптимум является чистым порохом, в
 `best_two_component_solution.json` сохраняется лучший допустимый состав с

@@ -6,7 +6,7 @@ import io
 import unittest
 from unittest.mock import patch
 
-from main import ConsoleProgressReporter
+from main import ConsoleProgressReporter, _TerminalLogStream
 
 
 class _OutputStream(io.StringIO):
@@ -30,13 +30,10 @@ class ConsoleProgressReporterTests(unittest.TestCase):
             reporter("single_de", 0, 102)
             reporter("single_de", 1, 102)
 
-        # Не используем splitlines(): ANSI-последовательность содержит ``\r``
-        # как управляющий символ возврата курсора, а не разделитель записей.
-        lines = stream.getvalue().split("\n")[:-1]
+        lines = stream.getvalue().splitlines()
         self.assertEqual(len(lines), 2)
         self.assertIn("Fast DE по чистым порошкам", lines[0])
         self.assertIn("0/102", lines[0])
-        self.assertIn("\x1b[1A\r\x1b[2K", lines[1])
         self.assertIn("1/102", lines[1])
 
     def test_tty_mode_keeps_single_line_progressbar(self) -> None:
@@ -48,6 +45,19 @@ class ConsoleProgressReporterTests(unittest.TestCase):
             reporter.finish()
 
         self.assertTrue(stream.getvalue().endswith("\n"))
+
+    def test_terminal_log_stream_preserves_tty_and_normalizes_progress_lines(self) -> None:
+        terminal = _OutputStream(is_tty=True)
+        log = io.StringIO()
+        stream = _TerminalLogStream(terminal, log)
+
+        stream.write("\rFast DE: 1/102")
+        stream.write("\rFast DE: 2/102")
+        stream.write("\n")
+
+        self.assertTrue(stream.isatty())
+        self.assertEqual(terminal.getvalue(), "\rFast DE: 1/102\rFast DE: 2/102\n")
+        self.assertEqual(log.getvalue(), "\nFast DE: 1/102\nFast DE: 2/102\n")
 
 
 if __name__ == "__main__":
