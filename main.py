@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import sys
 import time
 from pathlib import Path
 
@@ -53,6 +54,12 @@ class ConsoleProgressReporter:
         self.active = False
         self.stage_started = time.perf_counter()
         self.last_render_length = 0
+        # PowerShell ``Tee-Object`` передаёт stdout построчно. При выводе в
+        # pipe символ ``\r`` не перерисовывает строку на экране, а удерживает
+        # весь progressbar до ближайшего ``\n``. В pipe печатаем каждое
+        # обновление отдельной строкой; в интерактивном терминале сохраняем
+        # компактный однострочный progressbar.
+        self.line_mode = not bool(getattr(sys.stdout, "isatty", lambda: False)())
 
     def __call__(
         self,
@@ -106,20 +113,25 @@ class ConsoleProgressReporter:
             f"{label}: [{bar}] {progress} ({fraction * 100:5.1f}%) "
             + " | ".join(suffix)
         )
-        padding = " " * max(0, self.last_render_length - len(line))
-        print(
-            "\r" + line + padding,
-            end="",
-            flush=True,
-        )
-        self.last_render_length = len(line)
+        if self.line_mode:
+            # Перевод строки необходим для немедленной передачи записи через
+            # PowerShell Tee-Object и одновременного сохранения в log-файл.
+            print(line, flush=True)
+        else:
+            padding = " " * max(0, self.last_render_length - len(line))
+            print(
+                "\r" + line + padding,
+                end="",
+                flush=True,
+            )
+            self.last_render_length = len(line)
 
     def finish(self) -> None:
         """Перейти на новую строку после текущего progressbar."""
-        if self.active:
+        if self.active and not self.line_mode:
             print()
-            self.active = False
-            self.last_render_length = 0
+        self.active = False
+        self.last_render_length = 0
 
 
 def build_parser() -> argparse.ArgumentParser:
