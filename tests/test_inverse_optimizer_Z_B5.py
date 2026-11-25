@@ -102,13 +102,14 @@ class ZB5OptimizerTests(unittest.TestCase):
                 ("A", "B", "C"),
                 config,
                 screen_top_n=3,
-                fast_pair_limit=1,
+                fast_pair_limit=3,
                 fast_triplet_limit=1,
                 final_pair_limit=1,
                 final_triplet_limit=1,
                 progress_callback=lambda stage, current, total, details: progress_events.append(stage),
             )
         self.assertEqual(len(result.single_results), 3)
+        self.assertEqual(len(result.final_single_results), 3)
         self.assertTrue(all(result_item.powder_names for result_item in result.single_results))
         self.assertEqual(result.config.delta_values[0], 200.0)
         self.assertEqual(result.config.delta_values[-1], 850.0)
@@ -133,23 +134,30 @@ class ZB5OptimizerTests(unittest.TestCase):
         )
         self.assertEqual(len(result.pair_screening_results), 3)
         self.assertEqual(len(result.triplet_screening_results), 1)
-        self.assertEqual(len(result.candidate_pairs), 1)
+        self.assertEqual(len(result.candidate_pairs), 3)
         self.assertEqual(len(result.candidate_triplets), 1)
         self.assertEqual(
-            sum(item.selection_source == "ranked" for item in result.pair_screening_results),
-            1,
+            sum(item.selection_source == "fast_de" for item in result.pair_screening_results),
+            3,
         )
-        self.assertEqual(len(result.fast_pair_results), 1)
+        self.assertEqual(len(result.fast_pair_results), 3)
         self.assertEqual(len(result.fast_triplet_results), 1)
+        self.assertEqual(len(result.final_pair_results), 1)
+        self.assertEqual(len(result.final_triplet_results), 1)
+        self.assertEqual(len(result.precision_single_results), 3)
+        self.assertEqual(len(result.precision_pair_results), 1)
+        self.assertEqual(len(result.precision_triplet_results), 1)
         self.assertTrue(
             {
                 "zb5_single_de",
-                "zb5_pair_screening",
+                "zb5_single_final",
                 "zb5_fast_pairs",
                 "zb5_final_pairs",
-                "zb5_triplet_screening",
                 "zb5_fast_triplets",
                 "zb5_final_triplets",
+                "zb5_precision_single",
+                "zb5_precision_pair",
+                "zb5_precision_triplet",
             }.issubset(progress_events)
         )
         rows = result.final_summary_rows()
@@ -390,7 +398,18 @@ class ZB5OptimizerTests(unittest.TestCase):
             )
             self.assertIn("delta_range_kg_m3=(200.0, 850.0)", run_log_text)
             self.assertIn("delta_step_kg_m3=25.0", run_log_text)
-            self.assertTrue((output / "Graphs" / "best_three_component_Z_B5_map.png").is_file())
+            graph_names = (
+                "best_single_component_Z_B5_de_map.png",
+                "best_two_component_Z_B5_de_map.png",
+                "best_three_component_Z_B5_de_map.png",
+                "best_single_component_Z_B5_precision_map.png",
+                "best_two_component_Z_B5_precision_map.png",
+                "best_three_component_Z_B5_precision_map.png",
+            )
+            for name in graph_names:
+                self.assertTrue((output / "Graphs" / name).is_file(), name)
+            self.assertIn("algorithm_version=zb5_fast_de_all_with_precision_v1", run_log_text)
+            self.assertIn("precision_delta_step_kg_m3=1.0", run_log_text)
 
 
 if __name__ == "__main__":
