@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import patch
 
 from inverse_problem import (
+    InversePhysicsConfig,
     MixturePoint,
+    MixtureSensitivityExperiment,
     SensitivityInputError,
     build_mixture_input,
     calculate_relative_effects,
@@ -85,6 +87,36 @@ class InverseProblemTests(unittest.TestCase):
         self.assertEqual(data.meta_termo, {"dt": 1e-6, "method": "rk4"})
         self.assertEqual(experiment.fixed_parameters["Delta"], 800.0)
         self.assertEqual(experiment.fixed_parameters["omega/q"], 0.20)
+
+    def test_engineering_physics_is_passed_to_inverse_input(self) -> None:
+        experiment = variant17_sensitivity_experiment()
+        data = build_mixture_input(experiment, ("17/7", "22/1 тр"), (0.25, 0.75), 293.15)
+
+        self.assertEqual(data.windage["p_0a"], 101325.0)
+        self.assertTrue(data.windage["shock_wave"])
+        self.assertEqual(data.windage["k_air"], 1.4)
+        self.assertEqual(data.windage["c_0a"], 340.0)
+        self.assertTrue(data.heat["enabled"])
+        self.assertTrue(data.heat["heat_barrel"])
+        self.assertEqual(data.heat["lambda_g"], 0.2218)
+
+    def test_legacy_physics_mode_remains_available(self) -> None:
+        experiment = MixtureSensitivityExperiment(physics=InversePhysicsConfig.legacy_validation())
+        data = build_mixture_input(experiment, ("17/7", "22/1 тр"), (0.25, 0.75), 293.15)
+
+        self.assertEqual(data.windage["p_0a"], 0.0)
+        self.assertFalse(data.windage["shock_wave"])
+        self.assertFalse(data.heat["enabled"])
+        self.assertFalse(data.heat["heat_barrel"])
+
+    def test_physics_signature_and_metadata_are_explicit(self) -> None:
+        legacy = InversePhysicsConfig.legacy_validation()
+        engineering = InversePhysicsConfig.engineering()
+
+        self.assertNotEqual(legacy.signature(), engineering.signature())
+        self.assertEqual(engineering.to_dict()["windage"]["p_0a"], 101325.0)
+        self.assertEqual(engineering.to_dict()["heat"]["lambda_b"], 40.0)
+        self.assertIn("heat_F_0=auto:4*W_0/d", engineering.log_lines())
 
     def test_three_component_input_preserves_all_masses(self) -> None:
         experiment = variant17_sensitivity_experiment()

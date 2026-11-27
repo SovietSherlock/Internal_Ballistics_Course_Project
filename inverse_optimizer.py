@@ -43,6 +43,7 @@ from direct_problem import run_direct_problem
 from pyballistics import get_powder_names
 from inverse_problem import (
     DEFAULT_INVERSE_RESULTS_ROOT,
+    InversePhysicsConfig,
     MixturePoint,
     MixtureSensitivityExperiment,
     SensitivityInputError,
@@ -182,6 +183,9 @@ class InverseSearchConfig:
     steps_max: int = 100_000
     screening_n_cells: int = SCREENING_N_CELLS
     screening_dt_s: float = SCREENING_DT_S
+    # Одна физическая конфигурация передаётся во все рабочие процессы,
+    # сериализуется в метаданные и участвует в ключах общего кэша.
+    physics: InversePhysicsConfig = field(default_factory=InversePhysicsConfig.engineering)
 
     @property
     def delta_values(self) -> tuple[float, ...]:
@@ -217,6 +221,9 @@ class InverseSearchConfig:
             raise SensitivityInputError(
                 "Обратная задача должна использовать режимы −50, +20 и +50 °C"
             )
+        physics_issues = self.physics.validate()
+        if physics_issues:
+            raise SensitivityInputError("; ".join(physics_issues))
         _ = self.delta_values
         _ = self.charge_ratio_values
 
@@ -246,6 +253,7 @@ class InverseSearchConfig:
             "integration_method": self.integration_method,
             "screening_n_cells": self.screening_n_cells,
             "screening_dt_s": self.screening_dt_s,
+            "physics": self.physics.to_dict(),
         }
 
 
@@ -263,6 +271,7 @@ class InverseJob:
     dt_s: float
     integration_method: str
     steps_max: int
+    physics: InversePhysicsConfig = field(default_factory=InversePhysicsConfig.engineering)
     powder_c: str | None = None
     beta: float = 0.0
 
@@ -315,6 +324,7 @@ def _evaluate_inverse_job(job: InverseJob) -> MixturePoint:
         max_pressure_mpa=MAX_PRESSURE_MPA,
         max_muzzle_pressure_hot_mpa=MAX_HOT_MUZZLE_PRESSURE_MPA,
         max_burn_position_ratio=MAX_BURN_POSITION_RATIO,
+        physics=job.physics,
         label="inverse_optimization",
     )
     if job.powder_c is None:
@@ -588,6 +598,7 @@ def _make_job(
         dt_s=config.dt_s,
         integration_method=config.integration_method,
         steps_max=config.steps_max,
+        physics=config.physics,
     )
 
 
@@ -645,6 +656,7 @@ def _make_triplet_job(
         dt_s=config.dt_s,
         integration_method=config.integration_method,
         steps_max=config.steps_max,
+        physics=config.physics,
         powder_c=names[2],
         beta=values[1],
     )
@@ -756,6 +768,7 @@ def _evaluation_cache_key(
         config.integration_method,
         config.steps_max,
         tuple(round(value, 6) for value in TEMPERATURES_K),
+        config.physics.signature(),
     )
 
 
@@ -888,6 +901,7 @@ def _multicomponent_cache_key(
         config.integration_method,
         config.steps_max,
         tuple(round(value, 6) for value in TEMPERATURES_K),
+        config.physics.signature(),
     )
 
 
@@ -4669,6 +4683,7 @@ def save_inverse_optimization(
             "powder_b": result.powder_b,
             "workers": result.config.workers,
             "seed": result.config.seed,
+            "physics": result.config.physics.to_dict(),
             "config": result.config.to_dict(),
         },
     )
@@ -4682,6 +4697,7 @@ def save_inverse_optimization(
                 f"execution_time_s={result.execution_time_s}",
                 f"evaluations={len(result.evaluations)}",
                 f"best_feasible={result.best_feasible is not None}",
+                *result.config.physics.log_lines(),
             ]
         )
         + "\n",
@@ -4698,6 +4714,7 @@ def save_inverse_optimization(
         dt_s=result.config.dt_s,
         integration_method=result.config.integration_method,
         steps_max=result.config.steps_max,
+        physics=result.config.physics,
         label="inverse_best",
     )
     temperature_labels = {
@@ -4822,6 +4839,7 @@ def save_pairwise_optimization(
             "final_pair_limit": len(result.final_results),
             "cache_size": result.cache_size,
             "execution_time_s": result.execution_time_s,
+            "physics": result.config.physics.to_dict(),
             "config": result.config.to_dict(),
         },
     )
@@ -4834,6 +4852,7 @@ def save_pairwise_optimization(
                 f"final_pairs={len(result.final_results)}",
                 f"cache_size={result.cache_size}",
                 f"execution_time_s={result.execution_time_s}",
+                *result.config.physics.log_lines(),
             ]
         )
         + "\n",
@@ -4872,6 +4891,7 @@ def save_triplet_optimization(
         "powder_names": list(names),
         "workers": result.config.workers,
         "seed": result.config.seed,
+        "physics": result.config.physics.to_dict(),
         "config": result.config.to_dict(),
     })
     _write_json(other_dir / "triplet_summary.json", result.summary())
@@ -4883,6 +4903,7 @@ def save_triplet_optimization(
                 f"execution_time_s={result.execution_time_s}",
                 f"evaluations={len(result.evaluations)}",
                 f"best_feasible={result.best_feasible is not None}",
+                *result.config.physics.log_lines(),
             ]
         )
         + "\n",
@@ -4898,6 +4919,7 @@ def save_triplet_optimization(
         dt_s=result.config.dt_s,
         integration_method=result.config.integration_method,
         steps_max=result.config.steps_max,
+        physics=result.config.physics,
         label="inverse_triplet_best",
     )
     temperature_labels = {
@@ -5072,6 +5094,7 @@ def save_all_compositions_optimization(
             "stage_times_s": result.stage_times_s,
             "cache_size": result.cache_size,
             "execution_time_s": result.execution_time_s,
+            "physics": result.config.physics.to_dict(),
             "config": result.config.to_dict(),
         },
     )
@@ -5097,6 +5120,7 @@ def save_all_compositions_optimization(
                 ],
                 f"cache_size={result.cache_size}",
                 f"execution_time_s={result.execution_time_s}",
+                *result.config.physics.log_lines(),
             ]
         )
         + "\n",
@@ -5129,6 +5153,7 @@ def verify_inverse_best(
         dt_s=dt_s,
         integration_method=result.config.integration_method,
         steps_max=result.config.steps_max,
+        physics=result.config.physics,
         label="inverse_high_accuracy",
     )
     component_names = _result_component_names(result)

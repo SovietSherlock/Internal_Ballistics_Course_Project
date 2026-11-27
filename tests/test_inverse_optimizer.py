@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -25,7 +26,7 @@ from inverse_optimizer import (
     save_all_compositions_optimization,
     screen_powders,
 )
-from inverse_problem import MixturePoint
+from inverse_problem import InversePhysicsConfig, MixturePoint
 
 
 def synthetic_point(alpha: float, W_pm: float, feasible: bool = True) -> MixturePoint:
@@ -147,6 +148,18 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertEqual(
             _evaluation_cache_key("A", "B", (5.0, 1.0, 0.25), config),
             _evaluation_cache_key("B", "A", (5.0, 1.0, 0.75), config),
+        )
+
+    def test_cache_key_contains_physical_model(self) -> None:
+        engineering = InverseSearchConfig(workers=1)
+        legacy = replace(
+            engineering,
+            physics=InversePhysicsConfig.legacy_validation(),
+        )
+
+        self.assertNotEqual(
+            _evaluation_cache_key("A", "B", (5.0, 1.0, 0.5), engineering),
+            _evaluation_cache_key("A", "B", (5.0, 1.0, 0.5), legacy),
         )
 
     def test_screening_keeps_requested_number_of_powders_and_fast_solver_settings(self) -> None:
@@ -449,6 +462,10 @@ class InverseOptimizerTests(unittest.TestCase):
                 self.assertEqual(len(list((output / "Graphs").glob("best_*_map.png"))), 6)
                 summary = (output / "Tables" / "final_summary.csv").read_text(encoding="utf-8")
                 self.assertIn("0.", summary)
+                run_log = (output / "Other" / "all_compositions_run.log").read_text(encoding="utf-8")
+                self.assertIn("calculation_mode=inverse_engineering", run_log)
+                self.assertIn("p_0a=101325.0", run_log)
+                self.assertIn("heat_barrel=True", run_log)
 
 
 if __name__ == "__main__":

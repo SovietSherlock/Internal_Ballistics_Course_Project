@@ -31,6 +31,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from direct_problem import PROJECT_ROOT
 from inverse_problem import (
+    InversePhysicsConfig,
     MixturePoint,
     MixtureSensitivityExperiment,
     SensitivityInputError,
@@ -144,6 +145,7 @@ class ZB5Job:
     dt_s: float
     integration_method: str
     steps_max: int
+    physics: InversePhysicsConfig = field(default_factory=InversePhysicsConfig.engineering)
 
 
 def _temperature_experiment(
@@ -170,6 +172,7 @@ def _evaluate_zb5_job(job: ZB5Job) -> MixturePoint:
         steps_max=job.steps_max,
         normal_temperature_k=ZB5_TEMPERATURES_K[1],
         hot_temperature_k=ZB5_TEMPERATURES_K[-1],
+        physics=job.physics,
         label="inverse_Z_B5",
     )
     cases = {
@@ -509,6 +512,7 @@ def _zb5_cache_key(
         config.integration_method,
         config.steps_max,
         ZB5_TEMPERATURES_K,
+        config.physics.signature(),
     )
 
 
@@ -585,6 +589,7 @@ def _evaluate_zb5_vectors(
                 dt_s=config.dt_s,
                 integration_method=config.integration_method,
                 steps_max=config.steps_max,
+                physics=config.physics,
             )
             for item in missing.values()
         ]
@@ -2483,6 +2488,7 @@ def save_zb5_batch(
             "temperatures_C": list(ZB5_TEMPERATURES_C),
             "platform": platform.platform(),
             "python_version": sys.version,
+            "physics": result.config.physics.to_dict(),
             "config": result.config.to_dict(),
             "algorithm_version": "zb5_fast_de_all_with_precision_v1",
             "single_fast_count": len(result.single_results),
@@ -2556,6 +2562,7 @@ def save_zb5_batch(
                 ],
                 f"cache_size={result.cache_size}",
                 f"execution_time_s={result.execution_time_s}",
+                *result.config.physics.log_lines(),
             ]
         )
         + "\n",

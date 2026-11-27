@@ -27,6 +27,10 @@ class DirectProblemTests(unittest.TestCase):
         expected = 0.26 * 3.141592653589793 * 0.1524**2
         self.assertAlmostEqual(bore_area(0.1524, 1.04), expected, places=15)
 
+    def test_reference_case_keeps_methodical_physics_settings(self) -> None:
+        self.assertEqual(self.data.heat, {"enabled": False, "heat_barrel": False})
+        self.assertEqual(self.data.windage, {"shock_wave": False, "p_0a": 0.0})
+
     def test_reference_case_is_successful(self) -> None:
         self.assertTrue(self.result.is_success)
         self.assertEqual(self.result.stop_reason, "x_p")

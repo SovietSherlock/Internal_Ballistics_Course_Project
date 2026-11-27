@@ -52,6 +52,197 @@ DEFAULT_ALPHA_GRID = (
 )
 TARGET_TOLERANCE_M_S = 1e-6
 
+
+@dataclass(frozen=True)
+class InversePhysicsConfig:
+    """Физическая конфигурация обратных расчётов.
+
+    Методическая валидация прямой задачи использует собственный контракт
+    ``reference_test_input`` и намеренно не зависит от этого класса. Для
+    обратных задач конфигурация задаётся явно, чтобы атмосферное
+    противодавление и теплообмен не исчезали при передаче задания в рабочий
+    процесс или при восстановлении лучшего решения.
+    """
+
+    p_0a_pa: float = 0.0
+    shock_wave: bool = False
+    k_air: float = 1.4
+    c_0a_m_s: float = 340.0
+    heat_enabled: bool = False
+    heat_barrel: bool = False
+    Pr: float = 0.74
+    mu_0: float = 0.175e-4
+    T_cs: float = 628.0
+    T_0s: float = 273.0
+    c_b: float = 500.0
+    rho_b: float = 7900.0
+    lambda_b: float = 40.0
+    lambda_g: float = 0.2218
+
+    @classmethod
+    def engineering(cls) -> "InversePhysicsConfig":
+        """Вернуть физическую конфигурацию инженерных обратных задач."""
+        return cls(
+            p_0a_pa=101325.0,
+            shock_wave=True,
+            heat_enabled=True,
+            heat_barrel=True,
+        )
+
+    @classmethod
+    def legacy_validation(cls) -> "InversePhysicsConfig":
+        """Вернуть режим старых расчётов без внешней физики."""
+        return cls()
+
+    @property
+    def mode(self) -> str:
+        """Человекочитаемый идентификатор физического режима."""
+        if (
+            self.p_0a_pa == 0.0
+            and not self.shock_wave
+            and not self.heat_enabled
+            and not self.heat_barrel
+        ):
+            return "legacy_no_heat_no_windage"
+        return "inverse_engineering"
+
+    def validate(self) -> list[str]:
+        """Проверить физические параметры до формирования входного контракта."""
+        issues: list[str] = []
+        non_negative = {"p_0a_pa": self.p_0a_pa, "Pr": self.Pr}
+        positive = {
+            "k_air": self.k_air,
+            "c_0a_m_s": self.c_0a_m_s,
+            "mu_0": self.mu_0,
+            "T_cs": self.T_cs,
+            "T_0s": self.T_0s,
+            "c_b": self.c_b,
+            "rho_b": self.rho_b,
+            "lambda_b": self.lambda_b,
+            "lambda_g": self.lambda_g,
+        }
+        for name, value in non_negative.items():
+            if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                issues.append(f"{name} должен быть конечным неотрицательным числом")
+        for name, value in positive.items():
+            if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                issues.append(f"{name} должен быть конечным положительным числом")
+        if not isinstance(self.shock_wave, bool):
+            issues.append("shock_wave должен быть логическим значением")
+        if not isinstance(self.heat_enabled, bool):
+            issues.append("heat_enabled должен быть логическим значением")
+        if not isinstance(self.heat_barrel, bool):
+            issues.append("heat_barrel должен быть логическим значением")
+        return issues
+
+    def windage_options(self) -> dict[str, Any]:
+        """Сформировать секцию ``windage`` для ``pyballistics``."""
+        return {
+            "shock_wave": self.shock_wave,
+            "p_0a": self.p_0a_pa,
+            "k_air": self.k_air,
+            "c_0a": self.c_0a_m_s,
+        }
+
+    def heat_options(self) -> dict[str, Any]:
+        """Сформировать секцию ``heat`` для ``pyballistics``.
+
+        Параметры площади теплоотдачи и начальной температуры стенки не
+        задаются намеренно: библиотека рассчитывает их как ``4*W_0/d`` и
+        ``T_0`` соответственно для каждого конкретного входа.
+        """
+        return {
+            "enabled": self.heat_enabled,
+            "heat_barrel": self.heat_barrel,
+            "Pr": self.Pr,
+            "mu_0": self.mu_0,
+            "T_cs": self.T_cs,
+            "T_0s": self.T_0s,
+            "c_b": self.c_b,
+            "rho_b": self.rho_b,
+            "lambda_b": self.lambda_b,
+            "lambda_g": self.lambda_g,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        """Вернуть JSON-совместимое описание физической конфигурации."""
+        return {
+            "mode": self.mode,
+            "windage": self.windage_options(),
+            "heat": self.heat_options(),
+            "F_0_mode": "auto:4*W_0/d",
+            "T_w0_mode": "auto:T_0",
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, Any]) -> "InversePhysicsConfig":
+        """Восстановить конфигурацию из сохранённых метаданных запуска."""
+        windage = payload.get("windage", {})
+        heat = payload.get("heat", {})
+        if not isinstance(windage, Mapping) or not isinstance(heat, Mapping):
+            raise SensitivityInputError("physics.windage и physics.heat должны быть объектами")
+        result = cls(
+            p_0a_pa=float(windage.get("p_0a", 0.0)),
+            shock_wave=bool(windage.get("shock_wave", False)),
+            k_air=float(windage.get("k_air", 1.4)),
+            c_0a_m_s=float(windage.get("c_0a", 340.0)),
+            heat_enabled=bool(heat.get("enabled", False)),
+            heat_barrel=bool(heat.get("heat_barrel", False)),
+            Pr=float(heat.get("Pr", 0.74)),
+            mu_0=float(heat.get("mu_0", 0.175e-4)),
+            T_cs=float(heat.get("T_cs", 628.0)),
+            T_0s=float(heat.get("T_0s", 273.0)),
+            c_b=float(heat.get("c_b", 500.0)),
+            rho_b=float(heat.get("rho_b", 7900.0)),
+            lambda_b=float(heat.get("lambda_b", 40.0)),
+            lambda_g=float(heat.get("lambda_g", 0.2218)),
+        )
+        issues = result.validate()
+        if issues:
+            raise SensitivityInputError("; ".join(issues))
+        return result
+
+    def signature(self) -> tuple[Any, ...]:
+        """Стабильная часть ключа кэша, зависящая от физической модели."""
+        return (
+            round(self.p_0a_pa, 9),
+            self.shock_wave,
+            round(self.k_air, 9),
+            round(self.c_0a_m_s, 9),
+            self.heat_enabled,
+            self.heat_barrel,
+            round(self.Pr, 9),
+            round(self.mu_0, 12),
+            round(self.T_cs, 9),
+            round(self.T_0s, 9),
+            round(self.c_b, 9),
+            round(self.rho_b, 9),
+            round(self.lambda_b, 9),
+            round(self.lambda_g, 12),
+        )
+
+    def log_lines(self) -> list[str]:
+        """Подготовить единый набор строк физической конфигурации для логов."""
+        return [
+            f"calculation_mode={self.mode}",
+            f"p_0a={self.p_0a_pa}",
+            f"shock_wave={self.shock_wave}",
+            f"k_air={self.k_air}",
+            f"c_0a={self.c_0a_m_s}",
+            f"heat_enabled={self.heat_enabled}",
+            f"heat_barrel={self.heat_barrel}",
+            f"heat_Pr={self.Pr}",
+            f"heat_mu_0={self.mu_0}",
+            f"heat_T_cs={self.T_cs}",
+            f"heat_T_0s={self.T_0s}",
+            f"heat_c_b={self.c_b}",
+            f"heat_rho_b={self.rho_b}",
+            f"heat_lambda_b={self.lambda_b}",
+            f"heat_lambda_g={self.lambda_g}",
+            "heat_F_0=auto:4*W_0/d",
+            "heat_T_w0=auto:T_0",
+        ]
+
 METRIC_SCALES = {
     "p_max_plus20_mpa": 350.0,
     "p_m_max_minus50_mpa": 350.0,
@@ -111,6 +302,10 @@ class MixtureSensitivityExperiment:
     steps_max: int = 100_000
     significance_fraction: float = 0.05
     alpha_grid: tuple[float, ...] = DEFAULT_ALPHA_GRID
+    # По умолчанию объект остаётся совместимым со старыми точечными
+    # исследованиями. Инженерные обратные задачи получают режим явно через
+    # ``InversePhysicsConfig.engineering()``.
+    physics: InversePhysicsConfig = field(default_factory=InversePhysicsConfig.legacy_validation)
     label: str = "variant_17_mixture_sensitivity"
 
     @property
@@ -164,11 +359,13 @@ class MixtureSensitivityExperiment:
             "CFL": self.cfl,
             "dt_s": self.dt_s,
             "integration_method": self.integration_method,
+            "physics": self.physics.to_dict(),
         }
 
     def validate(self) -> list[str]:
         """Проверить параметры фиксированной проектной точки."""
         issues: list[str] = []
+        issues.extend(self.physics.validate())
         positive = {
             "q": self.q,
             "d": self.d,
@@ -449,8 +646,8 @@ def build_mixture_input(
         n_S=experiment.n_S,
         meta_termo={"dt": experiment.dt_s, "method": experiment.integration_method},
         meta_lagrange={"n_cells": experiment.n_cells, "CFL": experiment.cfl},
-        heat={"enabled": False, "heat_barrel": False},
-        windage={"shock_wave": False, "p_0a": 0.0},
+        heat=experiment.physics.heat_options(),
+        windage=experiment.physics.windage_options(),
         stop_conditions={
             "v_p": experiment.target_velocity_m_s,
             "x_p": experiment.max_barrel_length_m,
@@ -984,6 +1181,7 @@ def variant17_sensitivity_experiment(
         delta_kg_m3=delta_kg_m3,
         charge_ratio=charge_ratio,
         alpha_grid=tuple(alpha_grid),
+        physics=InversePhysicsConfig.engineering(),
         label="variant_17_mixture_sensitivity",
     )
 
@@ -1177,6 +1375,7 @@ def save_sensitivity_result(
             "platform": platform.platform(),
             "component_names": list(study.component_names),
             "fixed_parameters": study.experiment.fixed_parameters,
+            "physics": study.experiment.physics.to_dict(),
             "significance_fraction": study.experiment.significance_fraction,
         },
     )
@@ -1189,6 +1388,7 @@ def save_sensitivity_result(
                 f"points={len(study.points)}",
                 f"recommended_step={study.recommended_step}",
                 f"theoretical_max_components={study.theoretical_max_components}",
+                *study.experiment.physics.log_lines(),
                 *study.diagnostics,
             ]
         )
