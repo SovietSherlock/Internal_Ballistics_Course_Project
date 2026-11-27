@@ -506,6 +506,19 @@ TASK = ParagraphStyle(
     firstLineIndent=0,
     alignment=TA_JUSTIFY,
 )
+TASK_LIST = ParagraphStyle(
+    "TaskList",
+    parent=BODY_NO_INDENT,
+    fontName="Times-Roman",
+    fontSize=14,
+    leading=21,
+    alignment=TA_JUSTIFY,
+    leftIndent=0,
+    rightIndent=0,
+    firstLineIndent=1.25 * cm,
+    spaceBefore=0,
+    spaceAfter=0,
+)
 TASK_BULLET = ParagraphStyle(
     "TaskBullet",
     parent=BODY_NO_INDENT,
@@ -666,26 +679,12 @@ def section_intro(story: list[Flowable]) -> None:
         "Цель работы — разработать воспроизводимый программный комплекс, решить прямую задачу внутренней баллистики и найти баллистические решения для варианта № 17 по целевому критерию минимального полного объёма каморы и канала ствола и альтернативному критерию температурной независимости.",
         "Для достижения цели решаются следующие задачи:",
     )
-    task_rows = []
     for item in (
         "реализация программного алгоритма решения прямой задачи внутренней баллистики с использованием предложенной библиотеки pyballistics с последующей валидацией его работоспособности;",
         "реализация программного алгоритма решения обратной задачи внутренней баллистики и задачи баллистического проектирования по целевому критерию выполняемого варианта;",
         "реализация программного алгоритма решения обратной задачи внутренней баллистики и задачи баллистического проектирования по альтернативному критерию.",
     ):
-        task_rows.append([Spacer(1, 1), p("•", TASK_BULLET), p(item, TASK)])
-    task_table = Table(
-        task_rows,
-        colWidths=[1.25 * cm, 0.55 * cm, CONTENT_WIDTH - 1.80 * cm],
-        hAlign="LEFT",
-    )
-    task_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ("TOPPADDING", (0, 0), (-1, -1), 0),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-    ]))
-    story.append(task_table)
+        story.append(p(f"• {item}", TASK_LIST))
 
 
 def section_statement(story: list[Flowable]) -> None:
