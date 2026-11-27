@@ -107,6 +107,8 @@ ZB5_MAX_LENGTH_NAME = "L_max_m"
 ZB5_VOLUME_CRITERION_NAME = "W_pm_max_m3"
 ZB5_VOLUME_MAX_TEMPERATURE_NAME = "W_pm_max_temperature_C"
 ZB5_CRITERION_FORMULA = "J_T_length * W_pm_max_m3"
+ZB5_ALGORITHM_VERSION = "zb5_evolutionary_search_with_local_refinement_v2"
+ZB5_LOG_FORMAT_VERSION = "functional_stages_v1"
 
 # Диапазон Delta Z_B5 синхронизирован с обычной обратной задачей W_pm.
 ZB5_DELTA_MIN_KG_M3 = 200.0
@@ -976,7 +978,7 @@ def _zb5_screening_from_fast_results(
     selected_powders: Sequence[str],
     execution_time_s: float,
 ) -> ZB5ScreeningRun:
-    """Сформировать совместимую сводку порошков из полного Fast DE."""
+    """Сформировать совместимую сводку порошков из предварительной оценки."""
     ranked = sorted(
         fast_results,
         key=lambda item: (
@@ -1005,7 +1007,7 @@ def _zb5_screening_from_fast_results(
 def _zb5_composition_ranking_from_fast_results(
     results: Sequence[ZB5OptimizationResult],
 ) -> list[CompositionScreeningResult]:
-    """Преобразовать полный Fast DE-рейтинг пар или троек в таблицу рангов."""
+    """Преобразовать предварительную оценку пар или троек в таблицу рангов."""
     ranked = sorted(
         results,
         key=lambda item: (
@@ -1788,13 +1790,14 @@ def run_all_zb5_compositions(
     precision_top_per_category: int = PRECISION_TOP_PER_CATEGORY,
     progress_callback: ProgressCallback | None = None,
 ) -> ZB5BatchResult:
-    """Выполнить полный Fast/Final/precision batch по критерию Z_B5.
+    """Выполнить полный пакетный поиск по критерию Z_B5.
 
-    Fast DE рассчитывается для 102 чистых порошков, 300 пар и 2300 троек.
-    Для комбинаций используются 25 марок с позициями 4, 8, ..., 100
-    рейтинга чистых порошков. Подробная DE использует top/stride-отбор, а
-    top-3 каждой категории дополнительно уточняется на точной Delta/omega/q
-    сетке с сохранением всех трёх температурных диагностик Z_B5.
+    Сначала выполняется предварительная оценка 102 чистых порошков, 300 пар
+    и 2300 троек. Для комбинаций используются 25 марок с позициями 4, 8,
+    ..., 100 рейтинга чистых порошков. Затем для отобранных кандидатов
+    выполняется эволюционный поиск, а три лучших результата каждой категории
+    дополнительно проходят локальное уточнение на точной сетке Delta/omega/q
+    с сохранением всех трёх температурных диагностик Z_B5.
     """
     config = config or InverseSearchConfig()
     config = _zb5_grid_config(config)
@@ -1827,7 +1830,7 @@ def run_all_zb5_compositions(
     try:
         fast_config = _screening_config(config)
 
-        # 1. Fast DE для всех чистых порошков.
+        # 1. Предварительная оценка всех чистых порошков.
         stage_started = time.perf_counter()
         single_names = list(all_names[: min(single_fast_limit, len(all_names))])
         singles = run_zb5_single_fast_powders(
@@ -1849,7 +1852,7 @@ def run_all_zb5_compositions(
         )[: len(singles)]
         final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
 
-        # 2. Подробная DE для 20 отобранных чистых порошков.
+        # 2. Эволюционный поиск для 20 отобранных чистых порошков.
         stage_started = time.perf_counter()
 
         def final_single(index: int, components: tuple[str, ...]) -> ZB5OptimizationResult:
@@ -1894,7 +1897,7 @@ def run_all_zb5_compositions(
             stage_times["single_fast"],
         )
 
-        # 3. Fast DE для полного набора пар выбранных порошков.
+        # 3. Предварительная оценка полного набора пар выбранных порошков.
         pairs = list(combinations(screening.top_powders, 2))[:fast_pair_limit]
         stage_started = time.perf_counter()
 
@@ -1951,7 +1954,7 @@ def run_all_zb5_compositions(
             setattr(result, "selected_for_final", True)
         stage_times["pair_final"] = time.perf_counter() - stage_started
 
-        # 4. Fast DE для полного набора троек выбранных порошков.
+        # 4. Предварительная оценка полного набора троек выбранных порошков.
         triplets = list(combinations(screening.top_powders, 3))[:fast_triplet_limit]
         stage_started = time.perf_counter()
 
@@ -2010,7 +2013,7 @@ def run_all_zb5_compositions(
             setattr(result, "selected_for_final", True)
         stage_times["triplet_final"] = time.perf_counter() - stage_started
 
-        # 5. Precision top-3 для каждой категории.
+        # 5. Локальное уточнение трёх лучших результатов каждой категории.
         precision_started = time.perf_counter()
         precision_single = _zb5_refine_top_category_results(
             final_singles,
@@ -2490,7 +2493,7 @@ def save_zb5_batch(
             "python_version": sys.version,
             "physics": result.config.physics.to_dict(),
             "config": result.config.to_dict(),
-            "algorithm_version": "zb5_fast_de_all_with_precision_v1",
+            "algorithm_version": ZB5_ALGORITHM_VERSION,
             "single_fast_count": len(result.single_results),
             "single_final_count": len(result.final_single_results),
             "selected_powders_count": len(result.screening.top_powders),
@@ -2521,7 +2524,8 @@ def save_zb5_batch(
     (other_dir / "Z_B5_run.log").write_text(
         "\n".join(
             [
-                "algorithm_version=zb5_fast_de_all_with_precision_v1",
+                f"algorithm_version={ZB5_ALGORITHM_VERSION}",
+                f"log_format_version={ZB5_LOG_FORMAT_VERSION}",
                 f"criterion={ZB5_CRITERION_NAME}",
                 f"formula={ZB5_CRITERION_FORMULA}",
                 "volume_formula=W_pm(T)=W_0_m3+S_m2*l_m(T)",
@@ -2534,19 +2538,19 @@ def save_zb5_batch(
                 f"delta_step_kg_m3={ZB5_DELTA_STEP_KG_M3}",
                 f"charge_ratio_range=({ZB5_OMEGA_OVER_Q_MIN}, {ZB5_OMEGA_OVER_Q_MAX})",
                 f"charge_ratio_step={ZB5_OMEGA_OVER_Q_STEP}",
-                f"screening_count={len(result.screening.results)}",
-                f"top_powders={len(result.screening.top_powders)}",
-                f"single_fast={len(result.single_results)}",
-                f"single_final={len(result.final_single_results)}",
-                f"pair_screening={len(result.pair_screening_results)}",
-                f"fast_pairs={len(result.fast_pair_results)}",
-                f"final_pairs={len(result.final_pair_results)}",
-                f"triplet_screening={len(result.triplet_screening_results)}",
-                f"fast_triplets={len(result.fast_triplet_results)}",
-                f"final_triplets={len(result.final_triplet_results)}",
-                f"precision_single={len(result.precision_single_results)}",
-                f"precision_pair={len(result.precision_pair_results)}",
-                f"precision_triplet={len(result.precision_triplet_results)}",
+                f"preliminary_powder_evaluations={len(result.screening.results)}",
+                f"selected_powders={len(result.screening.top_powders)}",
+                f"preliminary_single_evaluations={len(result.single_results)}",
+                f"evolutionary_single_searches={len(result.final_single_results)}",
+                f"preliminary_pair_evaluations={len(result.pair_screening_results)}",
+                f"preliminary_pair_searches={len(result.fast_pair_results)}",
+                f"evolutionary_pair_searches={len(result.final_pair_results)}",
+                f"preliminary_triplet_evaluations={len(result.triplet_screening_results)}",
+                f"preliminary_triplet_searches={len(result.fast_triplet_results)}",
+                f"evolutionary_triplet_searches={len(result.final_triplet_results)}",
+                f"local_refinement_single_results={len(result.precision_single_results)}",
+                f"local_refinement_pair_results={len(result.precision_pair_results)}",
+                f"local_refinement_triplet_results={len(result.precision_triplet_results)}",
                 f"precision_delta_step_kg_m3={PRECISION_DELTA_STEP_KG_M3}",
                 f"precision_omega_over_q_step={PRECISION_CHARGE_RATIO_STEP}",
                 f"single_final_top={DEFAULT_SINGLE_FINAL_TOP}",
@@ -2556,10 +2560,16 @@ def save_zb5_batch(
                 f"pair_final_stride={DEFAULT_PAIR_FINAL_STRIDE}",
                 f"triplet_final_top={DEFAULT_TRIPLET_FINAL_TOP}",
                 f"triplet_final_stride={DEFAULT_TRIPLET_FINAL_STRIDE}",
-                *[
-                    f"stage_{name}_time_s={value}"
-                    for name, value in sorted(result.stage_times_s.items())
-                ],
+                f"preliminary_evaluation_single_time_s={result.stage_times_s.get('single_fast', 0.0)}",
+                f"evolutionary_search_single_time_s={result.stage_times_s.get('single_final', 0.0)}",
+                f"preliminary_evaluation_pair_time_s={result.stage_times_s.get('pair_fast', 0.0)}",
+                f"evolutionary_search_pair_time_s={result.stage_times_s.get('pair_final', 0.0)}",
+                f"preliminary_evaluation_triplet_time_s={result.stage_times_s.get('triplet_fast', 0.0)}",
+                f"evolutionary_search_triplet_time_s={result.stage_times_s.get('triplet_final', 0.0)}",
+                f"local_refinement_time_s={result.stage_times_s.get('precision', 0.0)}",
+                "preliminary_evaluation_complete=true",
+                "evolutionary_search_complete=true",
+                "local_refinement_complete=true",
                 f"cache_size={result.cache_size}",
                 f"execution_time_s={result.execution_time_s}",
                 *result.config.physics.log_lines(),
@@ -2572,6 +2582,12 @@ def save_zb5_batch(
     _notify_progress(progress_callback, "zb5_saving", 0, 1, {})
     _write_json(other_dir / "Z_B5_best.json", result.summary())
     _notify_progress(progress_callback, "zb5_saving", 1, 1, {})
+    with (other_dir / "Z_B5_run.log").open("a", encoding="utf-8") as stream:
+        stream.write(
+            "maps_complete=true\n"
+            "saving_complete=true\n"
+            "run_complete=true\n"
+        )
     return output_root
 
 
@@ -2626,13 +2642,13 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
         f"omega/q={ZB5_GRAPH_OMEGA_OVER_Q_TICK:g}"
     )
     print(
-        f"Fast DE: singles={args.single_fast_limit}, pairs={args.fast_pair_limit}, "
-        f"triplets={args.fast_triplet_limit}; "
-        f"Final DE: singles top/stride={args.single_final_top}/{args.single_final_stride}, "
+        f"Предварительная оценка: singles={args.single_fast_limit}, "
+        f"pairs={args.fast_pair_limit}, triplets={args.fast_triplet_limit}; "
+        f"эволюционный поиск: singles top/stride={args.single_final_top}/{args.single_final_stride}, "
         f"pairs top/stride={args.pair_final_top}/{args.pair_final_stride}, "
         f"triplets top/stride={args.triplet_final_top}/{args.triplet_final_stride}; "
-        f"limits pairs/triplets={args.final_pair_limit}/{args.final_triplet_limit}; "
-        f"precision top/category={args.precision_top_per_category}"
+        f"лимиты пар/троек={args.final_pair_limit}/{args.final_triplet_limit}; "
+        f"локальное уточнение top/category={args.precision_top_per_category}"
     )
     batch = run_all_zb5_compositions(
         config=config,
@@ -2658,14 +2674,14 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     )
     progress.finish()
     print(
-        f"Fast DE: {len(batch.single_results)} порошков, "
+        f"Предварительная оценка: {len(batch.single_results)} порошков, "
         f"{len(batch.fast_pair_results)} пар, {len(batch.fast_triplet_results)} троек; "
         f"выбрано порошков для комбинаций: {len(batch.screening.top_powders)}"
     )
     print(
-        f"Подробная DE: singles={len(batch.final_single_results)}, "
+        f"Эволюционный поиск: singles={len(batch.final_single_results)}, "
         f"pairs={len(batch.final_pair_results)}, triplets={len(batch.final_triplet_results)}; "
-        f"precision: singles/pairs/triplets="
+        f"локальное уточнение: singles/pairs/triplets="
         f"{len(batch.precision_single_results)}/"
         f"{len(batch.precision_pair_results)}/"
         f"{len(batch.precision_triplet_results)}; cache={batch.cache_size}"

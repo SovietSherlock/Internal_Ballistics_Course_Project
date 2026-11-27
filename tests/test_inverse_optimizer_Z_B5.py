@@ -408,7 +408,20 @@ class ZB5OptimizerTests(unittest.TestCase):
             )
             for name in graph_names:
                 self.assertTrue((output / "Graphs" / name).is_file(), name)
-            self.assertIn("algorithm_version=zb5_fast_de_all_with_precision_v1", run_log_text)
+            self.assertIn(
+                "algorithm_version=zb5_evolutionary_search_with_local_refinement_v2",
+                run_log_text,
+            )
+            self.assertIn("log_format_version=functional_stages_v1", run_log_text)
+            self.assertIn("preliminary_evaluation_complete=true", run_log_text)
+            self.assertIn("evolutionary_search_complete=true", run_log_text)
+            self.assertIn("local_refinement_complete=true", run_log_text)
+            self.assertIn("maps_complete=true", run_log_text)
+            self.assertIn("saving_complete=true", run_log_text)
+            self.assertIn("run_complete=true", run_log_text)
+            self.assertNotIn("screening_count=", run_log_text)
+            self.assertNotIn("Fast DE", run_log_text)
+            self.assertNotIn("Final DE", run_log_text)
             self.assertIn("precision_delta_step_kg_m3=1.0", run_log_text)
             self.assertIn("calculation_mode=inverse_engineering", run_log_text)
             self.assertIn("p_0a=101325.0", run_log_text)

@@ -102,19 +102,19 @@ class ConsoleProgressReporter:
         "maps": "Карты смеси",
         "final_maps": "Итоговые карты состава",
         "saving": "Сохранение результатов",
-        "zb5_screening": "Z_B5 screening порохов",
+        "zb5_screening": "Z_B5 предварительная оценка порошков",
         "zb5_single": "Z_B5 уточнение одиночных",
-        "zb5_single_de": "Z_B5 Fast DE по одиночным",
-        "zb5_single_final": "Z_B5 подробная DE по одиночным",
-        "zb5_pair_screening": "Z_B5 screening пар",
-        "zb5_triplet_screening": "Z_B5 screening троек",
-        "zb5_fast_pairs": "Z_B5 Fast DE по парам",
-        "zb5_fast_triplets": "Z_B5 Fast DE по тройкам",
-        "zb5_final_pairs": "Z_B5 Final DE по парам",
-        "zb5_final_triplets": "Z_B5 Final DE по тройкам",
-        "zb5_precision_single": "Z_B5 precision по одиночным",
-        "zb5_precision_pair": "Z_B5 precision по парам",
-        "zb5_precision_triplet": "Z_B5 precision по тройкам",
+        "zb5_single_de": "Z_B5 предварительная оценка одиночных составов",
+        "zb5_single_final": "Z_B5 эволюционный поиск одиночных составов",
+        "zb5_pair_screening": "Z_B5 предварительная оценка пар",
+        "zb5_triplet_screening": "Z_B5 предварительная оценка троек",
+        "zb5_fast_pairs": "Z_B5 предварительная оценка пар",
+        "zb5_fast_triplets": "Z_B5 предварительная оценка троек",
+        "zb5_final_pairs": "Z_B5 эволюционный поиск пар",
+        "zb5_final_triplets": "Z_B5 эволюционный поиск троек",
+        "zb5_precision_single": "Z_B5 локальное уточнение одиночных составов",
+        "zb5_precision_pair": "Z_B5 локальное уточнение пар",
+        "zb5_precision_triplet": "Z_B5 локальное уточнение троек",
         "zb5_de": "Z_B5 DE поколения",
         "zb5_maps": "Z_B5 итоговые карты",
         "zb5_saving": "Z_B5 сохранение",
@@ -303,31 +303,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--single-fast-limit",
         type=int,
         default=102,
-        help="сколько чистых порошков направить в Fast DE batch",
+        help="сколько чистых порошков направить на предварительную оценку",
     )
     parser.add_argument(
         "--fast-pair-limit",
         type=int,
         default=300,
-        help="максимальное число пар для Fast DE batch",
+        help="максимальное число пар для предварительной оценки",
     )
     parser.add_argument(
         "--final-pair-limit",
         type=int,
         default=60,
-        help="максимальное число пар для подробной DE",
+        help="максимальное число пар для эволюционного поиска",
     )
     parser.add_argument(
         "--fast-triplet-limit",
         type=int,
         default=2300,
-        help="максимальное число троек для Fast DE batch",
+        help="максимальное число троек для предварительной оценки",
     )
     parser.add_argument(
         "--pair-screen-ranked-limit",
         type=int,
         default=40,
-        help="устаревший параметр standalone screening пар",
+        help="устаревший параметр автономной предварительной оценки пар",
     )
     parser.add_argument(
         "--pair-screen-random-limit",
@@ -339,7 +339,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--triplet-screen-ranked-limit",
         type=int,
         default=80,
-        help="устаревший параметр standalone screening троек",
+        help="устаревший параметр автономной предварительной оценки троек",
     )
     parser.add_argument(
         "--triplet-screen-random-limit",
@@ -351,19 +351,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--final-triplet-limit",
         type=int,
         default=200,
-        help="максимальное число троек для подробной DE",
+        help="максимальное число троек для эволюционного поиска",
     )
     parser.add_argument(
         "--single-final-top",
         type=int,
         default=15,
-        help="число лучших порошков для подробной DE",
+        help="число лучших порошков для эволюционного поиска",
     )
     parser.add_argument(
         "--single-final-stride",
         type=int,
         default=17,
-        help="шаг отбора оставшихся порошков для подробной DE",
+        help="шаг отбора оставшихся порошков для эволюционного поиска",
     )
     parser.add_argument(
         "--pair-powder-stride",
@@ -375,31 +375,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--pair-final-top",
         type=int,
         default=45,
-        help="число лучших пар для подробной DE",
+        help="число лучших пар для эволюционного поиска",
     )
     parser.add_argument(
         "--pair-final-stride",
         type=int,
         default=17,
-        help="шаг отбора оставшихся пар для подробной DE",
+        help="шаг отбора оставшихся пар для эволюционного поиска",
     )
     parser.add_argument(
         "--triplet-final-top",
         type=int,
         default=135,
-        help="число лучших троек для подробной DE",
+        help="число лучших троек для эволюционного поиска",
     )
     parser.add_argument(
         "--triplet-final-stride",
         type=int,
         default=33,
-        help="шаг отбора оставшихся троек для подробной DE",
+        help="шаг отбора оставшихся троек для эволюционного поиска",
     )
     parser.add_argument(
         "--precision-top-per-category",
         type=int,
         default=3,
-        help="число финальных кандидатов каждой категории для точного уточнения",
+        help="число лучших кандидатов каждой категории для локального уточнения",
     )
     parser.add_argument(
         "--no-save",
@@ -413,6 +413,18 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Запустить выбранную воспроизводимую постановку."""
     args = build_parser().parse_args(argv)
+    if args.mode == "plot-solutions":
+        from solution_trajectories import (
+            DEFAULT_INVERSE_RESULTS_ROOT,
+            plot_best_solutions,
+        )
+
+        output_root = args.trajectory_root or DEFAULT_INVERSE_RESULTS_ROOT
+        print("Сценарий: графики прямой задачи для лучших решений")
+        saved_graphs = plot_best_solutions(output_root)
+        for graph_path in saved_graphs:
+            print(f"График сохранён: {graph_path}")
+        return 0
     if args.mode == "inverse-z-b5":
         from inverse_optimizer_Z_B5 import run_zb5_cli
 
