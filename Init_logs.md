@@ -3,6 +3,57 @@
 Файл `inverse_optimizer.py` запускается через CLI-точку `main.py` с ключом
 `--mode inverse`. Команды ниже предназначены для PowerShell из корня проекта.
 
+## 0. Физические режимы и каталоги результатов
+
+В обратных задачах `W_pm` и `Z_B5` теперь используется инженерная физическая
+конфигурация:
+
+```text
+calculation_mode=inverse_engineering
+p_0a=101325.0 Па
+shock_wave=True
+k_air=1.4
+c_0a=340.0 м/с
+heat_enabled=True
+heat_barrel=True
+heat_Pr=0.74
+heat_mu_0=0.175e-4 Па·с
+heat_T_cs=628.0 К
+heat_T_0s=273.0 К
+heat_c_b=500.0 Дж/(кг·К)
+heat_rho_b=7900.0 кг/м³
+heat_lambda_b=40.0 Вт/(м·К)
+heat_lambda_g=0.2218 Вт/(м·К)
+heat_F_0=auto:4*W_0/d
+heat_T_w0=auto:T_0
+```
+
+Параметры сохраняются в машинных логах и JSON-метаданных каждого ручного
+запуска. Поэтому перед сравнением результатов необходимо проверить строки
+`calculation_mode`, `p_0a`, `shock_wave`, `heat_enabled` и `heat_barrel`.
+
+Методическая валидация прямой задачи остаётся отдельным режимом и не изменена:
+
+```text
+heat.enabled=False
+heat.heat_barrel=False
+windage.shock_wave=False
+windage.p_0a=0 Па
+```
+
+Старые результаты в каталогах `Results/Inverse problem/W_pm` и
+`Results/Inverse problem/Z_B5` относятся к прежней модели без теплообмена и
+противодавления. Для нового ручного запуска рекомендуется использовать
+отдельный каталог, например:
+
+```text
+Results/Inverse problem/W_pm/Physical model
+Results/Inverse problem/Z_B5/Physical model
+```
+
+Для `W_pm` это задаётся ключом `--output-root`. Если ключ не указан, программа
+записывает результаты в стандартный каталог и может перезаписать старые файлы.
+
 ## 1. Полный запуск одной пары
 
 ```powershell
@@ -12,19 +63,21 @@
   --powder-b "22/1 тр" `
   --workers 16 `
   --seed 17 `
+  --output-root 'Results\Inverse problem\W_pm\Physical model' `
   --verify-best
 ```
 
 Для одновременного сохранения вывода терминала в текстовый лог:
 
 ```powershell
-$terminalLog = 'Results\Inverse problem\terminal_single.log'
+$terminalLog = 'Results\Inverse problem\W_pm\Physical model\Other\terminal_single.log'
 .\.venv\Scripts\python.exe main.py `
   --mode inverse `
   --powder-a "17/7" `
   --powder-b "22/1 тр" `
   --workers 16 `
   --seed 17 `
+  --output-root 'Results\Inverse problem\W_pm\Physical model' `
   --verify-best `
   --terminal-log $terminalLog
 ```
@@ -39,6 +92,7 @@ $terminalLog = 'Results\Inverse problem\terminal_single.log'
   --powder-c "4/7 ПТ-3 фл" `
   --workers 16 `
   --seed 17 `
+  --output-root 'Results\Inverse problem\W_pm\Physical model' `
   --verify-best
 ```
 
@@ -48,13 +102,16 @@ $terminalLog = 'Results\Inverse problem\terminal_single.log'
 
 Основные файлы трёхкомпонентного запуска:
 
+В этом разделе пути указаны относительно корня запуска. Для команд выше корень
+результатов — `Results/Inverse problem/W_pm/Physical model`.
+
 ```text
-Results/Inverse problem/W_pm/Graphs/best_single_component_map.png
-Results/Inverse problem/W_pm/Graphs/best_two_component_map.png
-Results/Inverse problem/W_pm/Graphs/best_three_component_map.png
-Results/Inverse problem/W_pm/Tables/best_composition_maps.csv
-Results/Inverse problem/W_pm/Other/best_composition_solutions.json
-Results/Inverse problem/W_pm/Other/triplet_summary.json
+Results/Inverse problem/W_pm/Physical model/Graphs/best_single_component_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_two_component_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_three_component_map.png
+Results/Inverse problem/W_pm/Physical model/Tables/best_composition_maps.csv
+Results/Inverse problem/W_pm/Physical model/Other/best_composition_solutions.json
+Results/Inverse problem/W_pm/Physical model/Other/triplet_summary.json
 ```
 
 В заголовке каждой карты указываются марки компонентов и их массовые доли в
@@ -75,7 +132,8 @@ DE: population=16, generations=40, workers=16
 Лучшая допустимая или расчётная двухкомпонентная точка: alpha=<...>, W_pm=<...> м^3
 ```
 
-Контрольный запуск пары `17/7` и `22/1 тр` с параметрами по умолчанию дал:
+Ранее сохранённый контрольный запуск пары `17/7` и `22/1 тр` относится к старой
+модели без теплообмена и противодавления. Его численные значения:
 
 ```text
 Сценарий: обратная задача DE/rand/1/bin
@@ -85,6 +143,9 @@ DE: population=16, generations=40, workers=16
 Лучший кандидат: Delta=550, omega/q=0.2, alpha=0, feasible=True
 W_pm: 0.086252404 м^3
 ```
+
+Эти значения не являются результатом новой инженерной постановки и не должны
+использоваться как ожидаемый результат после ручного пересчёта.
 
 В этом запуске глобальный оптимум оказался однокомпонентным. Если допустимой
 внутренней смеси нет, программа всё равно сохраняет лучшую расчётную
@@ -130,6 +191,7 @@ Python и сохраняет stdout подключённым к TTY. Поэто�
   --workers 16 `
   --population 4 `
   --generations 1 `
+  --output-root 'Results\Inverse problem\W_pm\Physical model' `
   --no-save
 ```
 
@@ -146,6 +208,7 @@ Python и сохраняет stdout подключённым к TTY. Поэто�
   --screen-top-n 25 `
   --fast-pair-limit 50 `
   --final-pair-limit 10 `
+  --output-root 'Results\Inverse problem\W_pm\Physical model' `
   --verify-best
 ```
 
@@ -163,13 +226,14 @@ Python и сохраняет stdout подключённым к TTY. Поэто�
 задавать явно, чтобы лог запуска содержал полную постановку:
 
 ```powershell
-$terminalLog = 'Results\Inverse problem\W_pm\Other\manual_all_compositions_terminal.log'
+$terminalLog = 'Results\Inverse problem\W_pm\Physical model\Other\manual_all_compositions_terminal.log'
 New-Item -ItemType Directory -Force -Path (Split-Path $terminalLog) | Out-Null
 .\.venv\Scripts\python.exe main.py `
   --mode inverse `
   --all-compositions `
   --workers 16 `
   --seed 17 `
+  --output-root 'Results\Inverse problem\W_pm\Physical model' `
   --screen-top-n 25 `
   --single-fast-limit 102 `
   --fast-pair-limit 300 `
@@ -195,8 +259,8 @@ New-Item -ItemType Directory -Force -Path (Split-Path $terminalLog) | Out-Null
 создаётся самой программой после сохранения результатов:
 
 ```text
-Results/Inverse problem/W_pm/Other/all_compositions_run.log
-Results/Inverse problem/W_pm/Other/all_compositions_metadata.json
+Results/Inverse problem/W_pm/Physical model/Other/all_compositions_run.log
+Results/Inverse problem/W_pm/Physical model/Other/all_compositions_metadata.json
 ```
 
 Этапы полного batch:
@@ -242,7 +306,7 @@ Fast DE: 102 порошков, 300 пар, 2300 троек; выбрано по�
 Лучшая двухкомпонентная точка: <...>, W_pm=<...>
 Лучшая трёхкомпонентная точка: <...>, W_pm=<...>
 Проверка повышенной точности: выполнена
-Результаты сохранены: Results/Inverse problem/W_pm
+Результаты сохранены: Results/Inverse problem/W_pm/Physical model
 ```
 
 Строки с `<...>` заполняются фактическими значениями конкретного запуска и
@@ -287,7 +351,8 @@ p_m_max(-50/+20/+50), eta_e(+20), W_pm
   --workers 16 `
   --screen-top-n 25 `
   --fast-pair-limit 50 `
-  --final-pair-limit 10
+  --final-pair-limit 10 `
+  --output-root 'Results\Inverse problem\W_pm\Physical model'
 ```
 
 ## 7. Сохраняемые результаты
@@ -295,69 +360,69 @@ p_m_max(-50/+20/+50), eta_e(+20), W_pm
 Для одиночного запуска:
 
 ```text
-Results/Inverse problem/W_pm/Graphs/convergence.png
-Results/Inverse problem/W_pm/Graphs/feasible_solutions.png
-Results/Inverse problem/W_pm/Graphs/mixture_progression.png
-Results/Inverse problem/W_pm/Graphs/mixture_progression_initial.png
-Results/Inverse problem/W_pm/Graphs/mixture_progression_intermediate.png
-Results/Inverse problem/W_pm/Graphs/mixture_progression_final.png
-Results/Inverse problem/W_pm/Graphs/best_two_component_criterion_map.png
-Results/Inverse problem/W_pm/Graphs/best_single_component_map.png
-Results/Inverse problem/W_pm/Graphs/best_two_component_map.png
-Results/Inverse problem/W_pm/Tables/best_composition_maps.csv
-Results/Inverse problem/W_pm/Other/best_composition_solutions.json
-Results/Inverse problem/W_pm/Tables/mixture_progression.csv
-Results/Inverse problem/W_pm/Other/best_two_component_solution.json
-Results/Inverse problem/W_pm/Other/inverse_run.log
-Results/Inverse problem/W_pm/Other/triplet_run.log
+Results/Inverse problem/W_pm/Physical model/Graphs/convergence.png
+Results/Inverse problem/W_pm/Physical model/Graphs/feasible_solutions.png
+Results/Inverse problem/W_pm/Physical model/Graphs/mixture_progression.png
+Results/Inverse problem/W_pm/Physical model/Graphs/mixture_progression_initial.png
+Results/Inverse problem/W_pm/Physical model/Graphs/mixture_progression_intermediate.png
+Results/Inverse problem/W_pm/Physical model/Graphs/mixture_progression_final.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_two_component_criterion_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_single_component_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_two_component_map.png
+Results/Inverse problem/W_pm/Physical model/Tables/best_composition_maps.csv
+Results/Inverse problem/W_pm/Physical model/Other/best_composition_solutions.json
+Results/Inverse problem/W_pm/Physical model/Tables/mixture_progression.csv
+Results/Inverse problem/W_pm/Physical model/Other/best_two_component_solution.json
+Results/Inverse problem/W_pm/Physical model/Other/inverse_run.log
+Results/Inverse problem/W_pm/Physical model/Other/triplet_run.log
 ```
 
 Для пакетного запуска дополнительно сохраняются:
 
 ```text
-Results/Inverse problem/W_pm/Tables/powder_screening.csv
-Results/Inverse problem/W_pm/Tables/fast_pair_results.csv
-Results/Inverse problem/W_pm/Tables/final_pair_results.csv
-Results/Inverse problem/W_pm/Other/pairwise_summary.json
-Results/Inverse problem/W_pm/Other/pairwise_run.log
+Results/Inverse problem/W_pm/Physical model/Tables/powder_screening.csv
+Results/Inverse problem/W_pm/Physical model/Tables/fast_pair_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/final_pair_results.csv
+Results/Inverse problem/W_pm/Physical model/Other/pairwise_summary.json
+Results/Inverse problem/W_pm/Physical model/Other/pairwise_run.log
 ```
 
 Для `--all-compositions` дополнительно сохраняются:
 
 ```text
-Results/Inverse problem/W_pm/Tables/powder_fast_results.csv
-Results/Inverse problem/W_pm/Tables/powder_screening.csv  # совместимый alias
-Results/Inverse problem/W_pm/Tables/single_fast_results.csv
-Results/Inverse problem/W_pm/Tables/single_component_results.csv
-Results/Inverse problem/W_pm/Tables/pair_fast_results.csv
-Results/Inverse problem/W_pm/Tables/pair_ranking.csv
-Results/Inverse problem/W_pm/Tables/fast_pair_results.csv
-Results/Inverse problem/W_pm/Tables/final_pair_results.csv
-Results/Inverse problem/W_pm/Tables/fast_triplet_results.csv
-Results/Inverse problem/W_pm/Tables/triplet_fast_results.csv
-Results/Inverse problem/W_pm/Tables/triplet_ranking.csv
-Results/Inverse problem/W_pm/Tables/final_triplet_results.csv
-Results/Inverse problem/W_pm/Tables/precision_refinement_results.csv
-Results/Inverse problem/W_pm/Tables/precision_best_results.csv
-Results/Inverse problem/W_pm/Tables/final_summary.csv
-Results/Inverse problem/W_pm/Tables/best_composition_maps.csv
-Results/Inverse problem/W_pm/Tables/precision_composition_maps.csv
-Results/Inverse problem/W_pm/Graphs/best_single_component_de_map.png
-Results/Inverse problem/W_pm/Graphs/best_two_component_de_map.png
-Results/Inverse problem/W_pm/Graphs/best_three_component_de_map.png
-Results/Inverse problem/W_pm/Graphs/best_single_component_precision_map.png
-Results/Inverse problem/W_pm/Graphs/best_two_component_precision_map.png
-Results/Inverse problem/W_pm/Graphs/best_three_component_precision_map.png
-Results/Inverse problem/W_pm/Other/all_compositions_summary.json
-Results/Inverse problem/W_pm/Other/all_compositions_metadata.json
-Results/Inverse problem/W_pm/Other/all_compositions_run.log
-Results/Inverse problem/W_pm/Other/all_compositions_best.json
-Results/Inverse problem/W_pm/Other/manual_all_compositions_terminal.log
+Results/Inverse problem/W_pm/Physical model/Tables/powder_fast_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/powder_screening.csv  # совместимый alias
+Results/Inverse problem/W_pm/Physical model/Tables/single_fast_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/single_component_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/pair_fast_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/pair_ranking.csv
+Results/Inverse problem/W_pm/Physical model/Tables/fast_pair_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/final_pair_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/fast_triplet_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/triplet_fast_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/triplet_ranking.csv
+Results/Inverse problem/W_pm/Physical model/Tables/final_triplet_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/precision_refinement_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/precision_best_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/final_summary.csv
+Results/Inverse problem/W_pm/Physical model/Tables/best_composition_maps.csv
+Results/Inverse problem/W_pm/Physical model/Tables/precision_composition_maps.csv
+Results/Inverse problem/W_pm/Physical model/Graphs/best_single_component_de_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_two_component_de_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_three_component_de_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_single_component_precision_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_two_component_precision_map.png
+Results/Inverse problem/W_pm/Physical model/Graphs/best_three_component_precision_map.png
+Results/Inverse problem/W_pm/Physical model/Other/all_compositions_summary.json
+Results/Inverse problem/W_pm/Physical model/Other/all_compositions_metadata.json
+Results/Inverse problem/W_pm/Physical model/Other/all_compositions_run.log
+Results/Inverse problem/W_pm/Physical model/Other/all_compositions_best.json
+Results/Inverse problem/W_pm/Physical model/Other/manual_all_compositions_terminal.log
 ```
 
 `all_compositions_run.log` содержит компактную машинную сводку: версию
 алгоритма, количества результатов, время стадий, параметры precision и размер
-кэша. `manual_all_compositions_terminal.log` содержит полный stdout/stderr,
+кэша, а также физическую конфигурацию обратной задачи. `manual_all_compositions_terminal.log` содержит полный stdout/stderr,
 дублированный встроенным параметром `--terminal-log` без построчного pipe.
 
 Если глобальный оптимум является чистым порохом, в
