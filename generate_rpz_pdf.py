@@ -163,10 +163,10 @@ matplotlib.rcParams.update({
 
 
 INLINE_MATH_SIZE = 14.0
-INLINE_MATH_CALLBACK = "rpz_inline_math"
 _INLINE_MATH_SPECS: dict[str, tuple[Any, float, float]] = {}
+_INLINE_IMAGE_PATHS: dict[str, str] = {}
 _INLINE_MATH_COUNTER = 0
-_INLINE_SPACER_PATH = Path(tempfile.gettempdir()) / "rpz_inline_math_spacer.png"
+_INLINE_SPACER_DIR = Path(tempfile.gettempdir()) / "rpz_inline_math_spacers"
 _INLINE_SPACER_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4//8/AwAI/AL+p5qgoAAAAABJRU5ErkJggg=="
 )
@@ -236,49 +236,91 @@ def _register_inline_math(formula: str) -> str:
     return key
 
 
-def _inline_spacer_path() -> Path:
+def _canonical_inline_path(path: Any) -> str:
+    """Получить стабильный ключ пути для ImageReader на Windows и Unix."""
+    if path is None:
+        return ""
+    try:
+        return str(Path(str(path)).resolve()).casefold()
+    except (OSError, ValueError):
+        return str(path).replace("\\", "/").casefold()
+
+
+def _inline_spacer_path(key: str) -> Path:
     """Создать прозрачный spacer для резервирования места в Paragraph.
 
     ReportLab умеет учитывать ширину ``<img>`` при переносе строки. Саму
     невидимую картинку использует только как геометрический резерв; формула
-    поверх неё рисуется векторным callback-фрагментом.
+    вместо неё рисуется обработчиком ``Canvas.drawImage``.
     """
-    if not _INLINE_SPACER_PATH.is_file():
-        _INLINE_SPACER_PATH.write_bytes(_INLINE_SPACER_BYTES)
-    return _INLINE_SPACER_PATH
+    _INLINE_SPACER_DIR.mkdir(parents=True, exist_ok=True)
+    path = _INLINE_SPACER_DIR / f"spacer_{key}.png"
+    if not path.is_file():
+        path.write_bytes(_INLINE_SPACER_BYTES)
+    return path
 
 
-def _draw_inline_math(canvas: Any, kind: str, label: str | None) -> None:
-    """Нарисовать inline-формулу в текущей позиции текста ReportLab.
+def _install_inline_math_image_handler(canvas: Any) -> None:
+    """Отрисовывать MathText через штатный inline-image slot Paragraph.
 
-    ReportLab передаёт callback-фрагментам текущую строку и baseline, но не
-    сдвигает текстовый курсор после пользовательского callback. Поэтому здесь
-    одновременно выполняются три действия: векторная отрисовка, компенсация
-    вертикального смещения относительно baseline и перенос курсора на ширину
-    формулы. Состояние строки хранится в ``PDFTextObject`` и сбрасывается при
-    переходе на новую строку.
+    ``Paragraph`` сам вычисляет ширину, переносы, baseline и сдвиг текстового
+    курсора для ``<img>``. Мы перехватываем только вызов ``drawImage`` для
+    наших прозрачных spacer-файлов и заменяем bitmap-операцию на векторный
+    ``Drawing`` в тех же координатах и с теми же размерами. Поэтому callback
+    больше не вмешивается в состояние ``PDFTextObject``.
     """
-    if label is None or label not in _INLINE_MATH_SPECS:
-        raise RuntimeError(f"Не зарегистрирована inline-формула: {label!r}")
-    drawing, width, height = _INLINE_MATH_SPECS[label]
-    info = canvas._curr_tx_info
-    tx = info["tx"]
-    cur_x = float(info["cur_x"])
-    cur_y = float(info["cur_y"])
-    style = info["xs"].style
-    line_offset = float(getattr(tx, "_x_offset", 0.0))
+    if getattr(canvas, "_rpz_inline_math_handler_installed", False):
+        return
 
-    del tx, line_offset
-    # Невидимый ``<img>`` перед callback уже переместил текстовый курсор и
-    # зарезервировал ширину формулы. Его текущая позиция соответствует правому
-    # краю spacer, поэтому левый край векторного Drawing равен ``cur_x-width``.
-    x = cur_x - width
-    font_size = float(getattr(style, "fontSize", INLINE_MATH_SIZE))
-    y = cur_y + font_size - (1.2 * font_size + height) * 0.5
+    original_draw_image = canvas.drawImage
 
-    canvas.saveState()
-    renderPDF.draw(drawing, canvas, x, y)
-    canvas.restoreState()
+    def draw_image(
+        image: Any,
+        x: float,
+        y: float,
+        width: float | None = None,
+        height: float | None = None,
+        mask: Any = None,
+        preserveAspectRatio: bool = False,
+        anchor: str = "c",
+        anchorAtXY: bool = False,
+        showBoundary: Any = False,
+        extraReturn: Any = None,
+    ) -> Any:
+        key = _INLINE_IMAGE_PATHS.get(
+            _canonical_inline_path(getattr(image, "fileName", None))
+        )
+        if key is None:
+            return original_draw_image(
+                image,
+                x,
+                y,
+                width,
+                height,
+                mask,
+                preserveAspectRatio,
+                anchor,
+                anchorAtXY,
+                showBoundary,
+                extraReturn,
+            )
+
+        drawing, drawing_width, drawing_height = _INLINE_MATH_SPECS[key]
+        target_width = drawing_width if width is None else float(width)
+        target_height = drawing_height if height is None else float(height)
+        scale_x = target_width / drawing_width
+        scale_y = target_height / drawing_height
+
+        canvas.saveState()
+        canvas.translate(float(x), float(y))
+        if abs(scale_x - 1.0) > 1e-9 or abs(scale_y - 1.0) > 1e-9:
+            canvas.scale(scale_x, scale_y)
+        renderPDF.draw(drawing, canvas, 0, 0)
+        canvas.restoreState()
+        return drawing_width, drawing_height
+
+    canvas.drawImage = draw_image
+    canvas._rpz_inline_math_handler_installed = True
 
 
 
@@ -346,7 +388,7 @@ class ReportDocTemplate(BaseDocTemplate):
 
 def draw_page_number(canvas: Any, doc: Any) -> None:
     """Печатать физический номер страницы итогового PDF."""
-    canvas.setNamedCB(INLINE_MATH_CALLBACK, _draw_inline_math)
+    _install_inline_math_image_handler(canvas)
     canvas.saveState()
     canvas.setFont("Times-Roman", 14)
     canvas.drawCentredString(A4[0] / 2, 1.05 * cm, str(canvas.getPageNumber() + 2))
@@ -495,41 +537,23 @@ def p(text: str, style: ParagraphStyle = BODY) -> Paragraph:
         )
 
     markup: list[str] = []
-    keys: list[str] = []
     cursor = 0
     for match in re.finditer(r"\$([^$\n]+)\$", text):
         markup.append(escape_text(text[cursor:match.start()]))
         key = _register_inline_math(match.group(1).strip())
-        keys.append(key)
         _, width, height = _INLINE_MATH_SPECS[key]
-        spacer = xml_escape(str(_inline_spacer_path()).replace("\\", "/"), {
+        spacer_path = _inline_spacer_path(key)
+        _INLINE_IMAGE_PATHS[_canonical_inline_path(spacer_path)] = key
+        spacer = xml_escape(str(spacer_path).replace("\\", "/"), {
             '"': "&quot;",
         })
         markup.append(
             f'<img src="{spacer}" width="{width:.6f}" '
             f'height="{height:.6f}" valign="middle"/>'
-            f'<onDraw name="{INLINE_MATH_CALLBACK}" label="{key}"/>'
         )
         cursor = match.end()
     markup.append(escape_text(text[cursor:]))
-    paragraph = Paragraph("".join(markup), style)
-
-    # ``onDraw`` не имеет встроенных размеров: они добавляются в его callback
-    # после разбора XML, чтобы Paragraph учитывал формулу при переносе строки.
-    fragments = [
-        fragment
-        for fragment in paragraph.frags
-        if hasattr(fragment, "cbDefn")
-        and fragment.cbDefn.kind == "onDraw"
-    ]
-    if len(fragments) != len(keys):
-        raise RuntimeError(
-            f"Количество inline-формул не совпало: ожидалось {len(keys)}, "
-            f"получено {len(fragments)}"
-        )
-    for fragment, key in zip(fragments, keys):
-        fragment.cbDefn.label = key
-    return paragraph
+    return Paragraph("".join(markup), style)
 
 
 def latex_inline(text: str) -> str:
