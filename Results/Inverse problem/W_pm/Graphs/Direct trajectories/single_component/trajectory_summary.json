@@ -1,0 +1,131 @@
+{
+  "criterion": "W_pm",
+  "category": "single_component",
+  "component_names": [
+    "МАП-1 23/1",
+    "ДРП"
+  ],
+  "fractions": [
+    1.0,
+    0.0
+  ],
+  "Delta_kg_m3": 530.0,
+  "omega_over_q": 0.149,
+  "score": 0.0687721067864985,
+  "direct_runs": {
+    "minus50": {
+      "temperature_C": -50.0,
+      "status": "success",
+      "stop_reason": "v_p",
+      "summary": {
+        "final_time_s": 0.014213609996843285,
+        "final_time_ms": 14.213609996843285,
+        "final_position_m": 4.201147658700327,
+        "final_velocity_m_s": 700.0,
+        "muzzle_mean_pressure_pa": 60421526.01127398,
+        "muzzle_mean_pressure_mpa": 60.42152601127398,
+        "max_mean_pressure_pa": 249500371.4995169,
+        "max_mean_pressure_mpa": 249.50037149951692,
+        "time_max_mean_pressure_ms": 7.239298533806689,
+        "max_projectile_pressure_pa": 246796886.7014263,
+        "max_projectile_pressure_mpa": 246.7968867014263,
+        "time_max_projectile_pressure_ms": 6.75836716886025,
+        "max_breech_pressure_pa": 265304881.22823307,
+        "max_breech_pressure_mpa": 265.30488122823306,
+        "time_max_breech_pressure_ms": 7.6607703189083045,
+        "time_start_movement_ms": 2.5296688025037986,
+        "max_acceleration_m_s2": 105350.41814772785,
+        "max_acceleration_g": 10742.752942924226,
+        "stop_reason": "v_p",
+        "time_full_burn_projectile_ms": 10.709089179705177,
+        "time_full_burn_breech_ms": 10.119767345797834,
+        "position_at_full_burn_projectile_m": 1.946591775782654,
+        "powder_metrics": {
+          "powder_1": {
+            "z_1_time_projectile_ms": 10.709089179705177,
+            "z_1_time_breech_ms": 10.119767345797834,
+            "psi_1_time_projectile_ms": 10.709089179705177,
+            "psi_1_time_breech_ms": 10.119767345797834,
+            "position_at_psi_1_projectile_m": 1.946591775782654
+          }
+        }
+      }
+    },
+    "plus20": {
+      "temperature_C": 20.0,
+      "status": "success",
+      "stop_reason": "v_p",
+      "summary": {
+        "final_time_s": 0.01101649800009036,
+        "final_time_ms": 11.01649800009036,
+        "final_position_m": 2.979579997935595,
+        "final_velocity_m_s": 700.0,
+        "muzzle_mean_pressure_pa": 85836162.04890095,
+        "muzzle_mean_pressure_mpa": 85.83616204890095,
+        "max_mean_pressure_pa": 349549976.51176465,
+        "max_mean_pressure_mpa": 349.54997651176467,
+        "time_max_mean_pressure_ms": 6.590886867947784,
+        "max_projectile_pressure_pa": 337926616.72047377,
+        "max_projectile_pressure_mpa": 337.92661672047376,
+        "time_max_projectile_pressure_ms": 5.980761594790534,
+        "max_breech_pressure_pa": 377550525.94402283,
+        "max_breech_pressure_mpa": 377.5505259440228,
+        "time_max_breech_pressure_ms": 6.721423591234149,
+        "time_start_movement_ms": 2.152392648556115,
+        "max_acceleration_m_s2": 144247.71605749428,
+        "max_acceleration_g": 14709.173474886356,
+        "stop_reason": "v_p",
+        "time_full_burn_projectile_ms": 7.744347839327404,
+        "time_full_burn_breech_ms": 7.483769312232097,
+        "position_at_full_burn_projectile_m": 0.9618714807183971,
+        "powder_metrics": {
+          "powder_1": {
+            "z_1_time_projectile_ms": 7.744347839327404,
+            "z_1_time_breech_ms": 7.483769312232097,
+            "psi_1_time_projectile_ms": 7.744347839327404,
+            "psi_1_time_breech_ms": 7.483769312232097,
+            "position_at_psi_1_projectile_m": 0.9618714807183971
+          }
+        }
+      }
+    },
+    "plus50": {
+      "temperature_C": 50.0,
+      "status": "success",
+      "stop_reason": "v_p",
+      "summary": {
+        "final_time_s": 0.00992260584929831,
+        "final_time_ms": 9.922605849298309,
+        "final_position_m": 2.598347711505043,
+        "final_velocity_m_s": 700.0,
+        "muzzle_mean_pressure_pa": 98702707.41211292,
+        "muzzle_mean_pressure_mpa": 98.70270741211291,
+        "max_mean_pressure_pa": 415128972.3828685,
+        "max_mean_pressure_mpa": 415.12897238286854,
+        "time_max_mean_pressure_ms": 6.284284839404297,
+        "max_projectile_pressure_pa": 395086825.6829284,
+        "max_projectile_pressure_mpa": 395.0868256829284,
+        "time_max_projectile_pressure_ms": 5.640214490480665,
+        "max_breech_pressure_pa": 450364502.0444767,
+        "max_breech_pressure_mpa": 450.3645020444767,
+        "time_max_breech_pressure_ms": 6.308414106411928,
+        "time_start_movement_ms": 1.9956848919159345,
+        "max_acceleration_m_s2": 168648.39990963042,
+        "max_acceleration_g": 17197.350768063552,
+        "stop_reason": "v_p",
+        "time_full_burn_projectile_ms": 6.8470297548476715,
+        "time_full_burn_breech_ms": 6.635678193096989,
+        "position_at_full_burn_projectile_m": 0.7330649183039213,
+        "powder_metrics": {
+          "powder_1": {
+            "z_1_time_projectile_ms": 6.8470297548476715,
+            "z_1_time_breech_ms": 6.635678193096989,
+            "psi_1_time_projectile_ms": 6.8470297548476715,
+            "psi_1_time_breech_ms": 6.635678193096989,
+            "position_at_psi_1_projectile_m": 0.7330649183039213
+          }
+        }
+      }
+    }
+  }
+}

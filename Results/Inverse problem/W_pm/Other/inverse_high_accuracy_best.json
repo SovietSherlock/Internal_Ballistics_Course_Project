@@ -1,44 +1,42 @@
 {
   "powder_names": [
-    "ДГ-3 17/1",
-    "7/1 УГ",
-    "МАП-1 23/1"
+    "22/1 тр",
+    "11/1 УГ"
   ],
-  "powder_a": "ДГ-3 17/1",
-  "powder_b": "7/1 УГ",
+  "powder_a": "22/1 тр",
+  "powder_b": "11/1 УГ",
   "fractions": [
-    0.054000000000000006,
-    0.018000000000000002,
-    0.9279999999999999
+    0.996,
+    0.0040000000000000036
   ],
-  "Delta_kg_m3": 550.0,
-  "omega_over_q": 0.15,
+  "Delta_kg_m3": 725.0,
+  "omega_over_q": 0.175,
   "n_cells": 600,
   "dt_s": 5e-07,
-  "feasible": false,
+  "feasible": true,
   "metrics": {
     "v_mz_minus50_m_s": 700.0,
-    "p_max_plus20_mpa": 350.03280041671695,
-    "p_muzzle_plus50_mpa": 95.54917945016378,
-    "l_m_minus50_m": 4.341741532440302,
+    "p_max_plus20_mpa": 349.4335750303944,
+    "p_muzzle_plus50_mpa": 94.59116244270925,
+    "l_m_minus50_m": 4.36534978926589,
     "v_mz_plus20_m_s": 700.0,
     "v_mz_plus50_m_s": 700.0,
-    "l_m_plus20_m": 3.026896144575847,
-    "l_m_plus50_m": 2.627939586075108,
-    "p_m_max_minus50_mpa": 249.64924608157636,
-    "p_m_max_plus20_mpa": 350.03280041671695,
-    "p_m_max_plus50_mpa": 415.696086855372,
-    "eta_e_plus20": 0.48945231613925694,
-    "W_pm_plus20_m3": 0.06930363425415412
+    "l_m_plus20_m": 3.0741373817539746,
+    "l_m_plus50_m": 2.679012849284061,
+    "p_m_max_minus50_mpa": 269.15753019820926,
+    "p_m_max_plus20_mpa": 349.4335750303944,
+    "p_m_max_plus50_mpa": 396.6698675102831,
+    "eta_e_plus20": 0.5399647036419565,
+    "W_pm_plus20_m3": 0.06883433657098191
   },
   "margins": {
-    "pressure_mpa": -0.03280041671695244,
-    "pressure_minus50_mpa": 100.35075391842364,
-    "pressure_plus20_mpa": -0.03280041671695244,
-    "pressure_plus50_mpa": -65.69608685537202,
-    "muzzle_pressure_hot_mpa": 4.450820549836223,
-    "length_m": 4.593103855424153,
-    "burn_position": 0.11054768386074304
+    "pressure_mpa": 0.5664249696055776,
+    "pressure_minus50_mpa": 80.84246980179074,
+    "pressure_plus20_mpa": 0.5664249696055776,
+    "pressure_plus50_mpa": -46.6698675102831,
+    "muzzle_pressure_hot_mpa": 5.408837557290752,
+    "length_m": 4.5458626182460256,
+    "burn_position": 0.0600352963580435
   },
   "diagnostics": []
 }

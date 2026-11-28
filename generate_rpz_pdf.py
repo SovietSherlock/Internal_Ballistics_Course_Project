@@ -154,6 +154,20 @@ def best_row(rows: Sequence[Mapping[str, Any]], category: str) -> Mapping[str, A
     return next(row for row in rows if row["summary_category"] == category)
 
 
+def best_by_metric(rows: Sequence[Mapping[str, Any]], metric: str) -> Mapping[str, Any]:
+    """Вернуть строку с минимальным числовым значением заданной метрики."""
+    return min(rows, key=lambda row: float(row[metric]))
+
+
+def category_adjective(category: str) -> str:
+    """Вернуть согласованное описание категории состава для текста отчёта."""
+    return {
+        "single_component": "однокомпонентное",
+        "two_component": "двухкомпонентное",
+        "three_component": "трёхкомпонентное",
+    }[category]
+
+
 matplotlib.rcParams.update({
     "mathtext.fontset": "stix",
     "mathtext.rm": "STIXGeneral",
@@ -638,7 +652,15 @@ def captioned_table(
     ]))
 
 
-def add_figure(story: list[Flowable], path: Path, number: str, caption: str, height: float = 8.2 * cm) -> None:
+def add_figure(
+    story: list[Flowable],
+    path: Path,
+    number: str,
+    caption: str,
+    height: float = 8.2 * cm,
+    *,
+    max_height: float | None = 13.5 * cm,
+) -> None:
     """Разместить рисунок на полной ширине текстовой области."""
     from reportlab.lib.utils import ImageReader
 
@@ -647,8 +669,7 @@ def add_figure(story: list[Flowable], path: Path, number: str, caption: str, hei
     draw_height = draw_width * image_height / image_width
     # Все текущие графики помещаются в этот предел; ограничение защищает от
     # случайно добавленного портретного изображения.
-    max_height = 13.5 * cm
-    if draw_height > max_height:
+    if max_height is not None and draw_height > max_height:
         scale = max_height / draw_height
         draw_width *= scale
         draw_height *= scale
@@ -936,9 +957,16 @@ def wpm_section(story: list[Flowable], start_figure: int) -> int:
         8.2,
     )
     story.append(Spacer(1, 3*mm))
-    best = best_row(rows, "three_component")
-    story.append(p(f"Лучшей в категории полного объёма является трёхкомпонентная смесь {composition(best)}. При $\\Delta={fnum(best['Delta_kg_m3'], 0)}$ кг/м³ и $\\omega/q={fnum(best['omega_over_q'], 3)}$ получено значение полного объёма при +20 °C {fnum(best['W_pm_plus20_m3'], 6)} м³, максимальное среднебаллистическое давление при +20 °C {fnum(best['p_m_max_plus20_mpa'], 3)} МПа и относительное положение полного сгорания {fnum(best['eta_e_plus20'], 3)}. Значения при −50 и +50 °C приведены в таблице 3 и на графиках траекторий; они не смешиваются с критерием температурной независимости.", BODY))
+    best = best_by_metric(rows, "W_pm_plus20_m3")
+    story.append(p(f"Лучшим по полному объёму является {category_adjective(best['summary_category'])} решение {composition(best)}. При $\\Delta={fnum(best['Delta_kg_m3'], 0)}$ кг/м³ и $\\omega/q={fnum(best['omega_over_q'], 3)}$ получено значение полного объёма при +20 °C {fnum(best['W_pm_plus20_m3'], 6)} м³, максимальное среднебаллистическое давление при +20 °C {fnum(best['p_m_max_plus20_mpa'], 3)} МПа и относительное положение полного сгорания {fnum(best['eta_e_plus20'], 3)}. Значения при −50 и +50 °C приведены в таблице 3 и на графиках траекторий; они не смешиваются с критерием температурной независимости.", BODY))
     graph_dir = ROOT / "Results/Inverse problem/W_pm/Graphs"
+    story.append(p("Перед локальным уточнением приведены карты полной дифференциальной эволюции. Они показывают точки, рассмотренные в основном эволюционном поиске, разделяют допустимые и недопустимые решения и отмечают лучшую найденную точку каждой категории.", BODY))
+    for category, label in [("single_component", "однокомпонентного"), ("two_component", "двухкомпонентного"), ("three_component", "трёхкомпонентного")]:
+        path = graph_dir / f"best_{category}_de_map.png"
+        story.append(p(f"На рисунке {start_figure} представлена карта полной дифференциальной эволюции для {label} решения по полному объёму каморы и канала ствола.", BODY))
+        add_figure(story, path, str(start_figure), f"Карта полной дифференциальной эволюции для лучшего {label} состава по полному объёму", 8.2 * cm)
+        start_figure += 1
+    story.append(p("На следующих картах показано локальное уточнение лучших точек на более плотной сетке плотности заряжания и относительной массы заряда.", BODY))
     for category, label in [("single_component", "однокомпонентного"), ("two_component", "двухкомпонентного"), ("three_component", "трёхкомпонентного")]:
         path = graph_dir / f"best_{category}_precision_map.png"
         story.append(p(f"На рисунке {start_figure} представлена итоговая карта уточнения для {label} решения по полному объёму каморы и канала ствола.", BODY))
@@ -947,7 +975,14 @@ def wpm_section(story: list[Flowable], start_figure: int) -> int:
     for category, label in [("single_component", "однокомпонентного"), ("two_component", "двухкомпонентного"), ("three_component", "трёхкомпонентного")]:
         path = graph_dir / "Direct trajectories" / category / "trajectory.png"
         story.append(p(f"На рисунке {start_figure} представлена прямая траектория лучшего {label} решения по полному объёму для всех трёх температурных режимов.", BODY))
-        add_figure(story, path, str(start_figure), f"Прямые температурные траектории лучшего {label} решения по полному объёму", 8.5 * cm)
+        add_figure(
+            story,
+            path,
+            str(start_figure),
+            f"Прямые температурные траектории лучшего {label} решения по полному объёму",
+            8.5 * cm,
+            max_height=None,
+        )
         start_figure += 1
     return start_figure
 
@@ -993,14 +1028,21 @@ def zb5_section(story: list[Flowable], start_figure: int) -> int:
         "Температурные характеристики лучших решений по критерию температурной независимости",
         7.8,
     )
-    best = best_row(rows, "two_component")
+    best = best_by_metric(rows, "Z_B5")
     story.append(Spacer(1, 3*mm))
     add_text(
         story,
-         f"Лучший результат среди категорий по критерию температурной независимости получен для двухкомпонентной смеси {composition(best)}. При $\\Delta={fnum(best['Delta_kg_m3'], 0)}$ кг/м³ и $\\omega/q={fnum(best['omega_over_q'], 3)}$ имеем $l_m(-50)={fnum(best['l_m_minus50_m'], 5)}$ м, $l_m(+20)={fnum(best['l_m_plus20_m'], 5)}$ м, $l_m(+50)={fnum(best['l_m_plus50_m'], 5)}$ м, относительное отклонение длины = {fnum(best['J_T_length'], 6)}, максимальный полный объём = {fnum(best['W_pm_max_m3'], 6)} м³ и значение произведения = {fnum(best['Z_B5'], 9)} м³.",
+         f"Лучший результат среди категорий по критерию температурной независимости получен для {category_adjective(best['summary_category'])} решения {composition(best)}. При $\\Delta={fnum(best['Delta_kg_m3'], 0)}$ кг/м³ и $\\omega/q={fnum(best['omega_over_q'], 3)}$ имеем $l_m(-50)={fnum(best['l_m_minus50_m'], 5)}$ м, $l_m(+20)={fnum(best['l_m_plus20_m'], 5)}$ м, $l_m(+50)={fnum(best['l_m_plus50_m'], 5)}$ м, относительное отклонение длины = {fnum(best['J_T_length'], 6)}, максимальный полный объём = {fnum(best['W_pm_max_m3'], 6)} м³ и значение произведения = {fnum(best['Z_B5'], 9)} м³.",
          f"Максимальный объём этой точки достигается в режиме −50 °C. При +20 °C $p_{{m,\\max}}={fnum(best['p_m_max_plus20_mpa'], 3)}$ МПа, $p_{{mz}}$ при +50 °C = {fnum(best['p_muzzle_plus50_mpa'], 3)} МПа, $l_m(+20)={fnum(best['l_m_plus20_m'], 3)}$ м и $\\eta_{{e,+20}}={fnum(best['eta_e_plus20'], 4)}$. Максимальное давление при +50 °C равно {fnum(best['p_m_max_plus50_mpa'], 3)} МПа и рассматривается как диагностическое, поскольку норматив 350 МПа относится к +20 °C.",
     )
     graph_dir = ROOT / "Results/Inverse problem/Z_B5/Graphs"
+    story.append(p("Перед картами локального уточнения приведены карты полной дифференциальной эволюции по критерию температурной независимости. На них отображены основная область эволюционного поиска, допустимые и недопустимые точки, а также лучший результат каждой категории состава.", BODY))
+    for category, label in [("single_component", "однокомпонентного"), ("two_component", "двухкомпонентного"), ("three_component", "трёхкомпонентного")]:
+        path = graph_dir / f"best_{category}_Z_B5_de_map.png"
+        story.append(p(f"На рисунке {start_figure} представлена карта полной дифференциальной эволюции для {label} решения по критерию температурной независимости.", BODY))
+        add_figure(story, path, str(start_figure), f"Карта полной дифференциальной эволюции по критерию температурной независимости для лучшего {label} состава", 8.2 * cm)
+        start_figure += 1
+    story.append(p("На следующих картах показано локальное уточнение лучших результатов эволюционного поиска на плотной сетке параметров.", BODY))
     for category, label in [("single_component", "однокомпонентного"), ("two_component", "двухкомпонентного"), ("three_component", "трёхкомпонентного")]:
         path = graph_dir / f"best_{category}_Z_B5_precision_map.png"
         story.append(p(f"На рисунке {start_figure} представлена итоговая карта уточнения для {label} решения по критерию температурной независимости.", BODY))
@@ -1009,7 +1051,14 @@ def zb5_section(story: list[Flowable], start_figure: int) -> int:
     for category, label in [("single_component", "однокомпонентного"), ("two_component", "двухкомпонентного"), ("three_component", "трёхкомпонентного")]:
         path = graph_dir / "Direct trajectories" / category / "trajectory.png"
         story.append(p(f"На рисунке {start_figure} представлена прямая температурная траектория лучшего {label} решения по критерию температурной независимости.", BODY))
-        add_figure(story, path, str(start_figure), f"Прямые температурные траектории лучшего {label} решения по критерию температурной независимости", 8.5 * cm)
+        add_figure(
+            story,
+            path,
+            str(start_figure),
+            f"Прямые температурные траектории лучшего {label} решения по критерию температурной независимости",
+            8.5 * cm,
+            max_height=None,
+        )
         start_figure += 1
     return start_figure
 
@@ -1018,12 +1067,12 @@ def analysis_section(story: list[Flowable]) -> None:
     story.append(heading("3.3. Анализ результатов и ограничений", 2))
     wrows, _ = load_best("W_pm")
     zrows, _ = load_best("Z_B5")
-    wbest = best_row(wrows, "three_component")
-    zbest = best_row(zrows, "two_component")
+    wbest = best_by_metric(wrows, "W_pm_plus20_m3")
+    zbest = best_by_metric(zrows, "Z_B5")
     add_text(
         story,
-        f"Внутри целевого критерия полного объёма наименьший результат получен для трёхкомпонентного состава {composition(wbest)}: полный объём при +20 °C равен {fnum(wbest['W_pm_plus20_m3'], 6)} м³. Однокомпонентное и двухкомпонентное решения имеют соответственно {fnum(best_row(wrows, 'single_component')['W_pm_plus20_m3'], 6)} и {fnum(best_row(wrows, 'two_component')['W_pm_plus20_m3'], 6)} м³. Такое сравнение относится только к целевому полному объёму; температурный разброс этих точек приведён отдельно в таблице 3.",
-        f"Внутри критерия температурной независимости минимальный результат получен для двухкомпонентной смеси {composition(zbest)}: значение произведения относительного температурного отклонения длины и максимального полного объёма равно {fnum(zbest['Z_B5'], 9)} м³. Для одно- и трёхкомпонентных вариантов значения составляют {fnum(best_row(zrows, 'single_component')['Z_B5'], 9)} и {fnum(best_row(zrows, 'three_component')['Z_B5'], 9)} м³ соответственно. Здесь сравнивается именно произведение температурного отклонения и максимального объёма, а не абсолютный объём нормального режима.",
+        f"Внутри целевого критерия полного объёма наименьший результат получен для {category_adjective(wbest['summary_category'])} состава {composition(wbest)}: полный объём при +20 °C равен {fnum(wbest['W_pm_plus20_m3'], 6)} м³. Однокомпонентное и двухкомпонентное решения имеют соответственно {fnum(best_row(wrows, 'single_component')['W_pm_plus20_m3'], 6)} и {fnum(best_row(wrows, 'two_component')['W_pm_plus20_m3'], 6)} м³. Такое сравнение относится только к целевому полному объёму; температурный разброс этих точек приведён отдельно в таблице 3.",
+        f"Внутри критерия температурной независимости минимальный результат получен для {category_adjective(zbest['summary_category'])} решения {composition(zbest)}: значение произведения относительного температурного отклонения длины и максимального полного объёма равно {fnum(zbest['Z_B5'], 9)} м³. Для однокомпонентного, двухкомпонентного и трёхкомпонентного вариантов значения составляют {fnum(best_row(zrows, 'single_component')['Z_B5'], 9)}, {fnum(best_row(zrows, 'two_component')['Z_B5'], 9)} и {fnum(best_row(zrows, 'three_component')['Z_B5'], 9)} м³ соответственно. Здесь сравнивается именно произведение температурного отклонения и максимального объёма, а не абсолютный объём нормального режима.",
          r"Полученные оптимумы находятся внутри заданных диапазонов $\Delta=200\ldots850\ \mathrm{кг/м^3}$ и $\omega/q=0{,}075\ldots0{,}425$. В обоих критериях целевая скорость достигнута для трёх температурных режимов, а приведённые значения давления, длины и положения полного сгорания позволяют численно проверить ограничения без текстовых индикаторов валидационной таблицы.",
         "Различие лучших составов показывает, что минимизация абсолютного объёма и минимизация температурной зависимости являются самостоятельными инженерными целями. Поэтому результаты двух критериев не следует объединять в общий рейтинг: для выбора решения необходимо заранее определить, является ли приоритетом компактность при нормальной температуре или устойчивость длины к изменению температуры.",
     )
@@ -1031,11 +1080,15 @@ def analysis_section(story: list[Flowable]) -> None:
 
 def conclusion(story: list[Flowable]) -> None:
     story.append(heading("Заключение", 1))
+    wrows, _ = load_best("W_pm")
+    zrows, _ = load_best("Z_B5")
+    wbest = best_by_metric(wrows, "W_pm_plus20_m3")
+    zbest = best_by_metric(zrows, "Z_B5")
     add_text(
         story,
         "В работе разработан программный комплекс для решения прямой и обратной задач внутренней баллистики артиллерийского орудия. Для расчёта принят вариант № 17. Прямая задача реализована через квазиодномерную лагранжеву модель ozvb_lagrange библиотеки pyballistics==1.2.1. В отчёте приведены система уравнений, уравнение состояния смеси, закон горения, граничные условия и порядок численного шага.",
         "Работоспособность прямого расчёта проверена на эталонной задаче методического пособия. В таблице приведены 14 численных сравнений без логических статусов; максимальное относительное отклонение составило 0,2810 %. Это подтверждает корректность подготовки входных данных, вызова библиотеки и извлечения характеристик.",
-        "Для варианта № 17 реализован пакетный поиск по целевому полному объёму и отдельный поиск по критерию температурной независимости. По целевому полному объёму лучшим стало трёхкомпонентное решение 18/1 тр + НДТ-3 18/1 + 22/1 тр с объёмом 0,067841 м³ при +20 °C. По критерию температурной независимости лучшим стало двухкомпонентное решение ВТМ + ВУ фл со значением 0,004905171 м³, относительным отклонением длины 0,040975 и максимальным полным объёмом 0,119712 м³.",
+        f"Для варианта № 17 реализован пакетный поиск по целевому полному объёму и отдельный поиск по критерию температурной независимости. По целевому полному объёму лучшим стало {category_adjective(wbest['summary_category'])} решение {composition(wbest)} с объёмом {fnum(wbest['W_pm_plus20_m3'], 6)} м³ при +20 °C. По критерию температурной независимости лучшим стало {category_adjective(zbest['summary_category'])} решение {composition(zbest)} со значением {fnum(zbest['Z_B5'], 9)} м³, относительным отклонением длины {fnum(zbest['J_T_length'], 6)} и максимальным полным объёмом {fnum(zbest['W_pm_max_m3'], 6)} м³.",
         "Включённые температурные таблицы и графики показывают, как один и тот же прямой решатель формирует длину, давление, скорость и объём для −50, +20 и +50 °C. Полные листинги исходного кода приведены в приложении; сохранённые JSON/CSV и PNG обеспечивают воспроизводимость итоговых значений.",
     )
 

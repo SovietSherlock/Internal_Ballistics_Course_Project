@@ -1,0 +1,44 @@
+algorithm_version=zb5_fast_de_all_with_precision_v1
+criterion=Z_B5
+formula=J_T_length * W_pm_max_m3
+volume_formula=W_pm(T)=W_0_m3+S_m2*l_m(T)
+chamber_volume_formula=W_0_m3=q*(omega/q)/Delta
+bore_area_formula=S_m2=pi*n_S*d^2/4
+criterion_units=m3
+diagnostic_fields=J_T_length,L_max_m,L_max_temperature_C,W_0_m3,W_pm_max_m3,W_pm_max_temperature_C
+temperatures_C=(-50.0, 20.0, 50.0)
+delta_range_kg_m3=(200.0, 850.0)
+delta_step_kg_m3=25.0
+charge_ratio_range=(0.075, 0.425)
+charge_ratio_step=0.025
+screening_count=102
+top_powders=25
+single_fast=102
+single_final=20
+pair_screening=300
+fast_pairs=300
+final_pairs=60
+triplet_screening=2300
+fast_triplets=2300
+final_triplets=200
+precision_single=3
+precision_pair=3
+precision_triplet=3
+precision_delta_step_kg_m3=1.0
+precision_omega_over_q_step=0.002
+single_final_top=15
+single_final_stride=17
+pair_powder_stride=4
+pair_final_top=45
+pair_final_stride=17
+triplet_final_top=135
+triplet_final_stride=33
+stage_pair_fast_time_s=851.3572382000275
+stage_pair_final_time_s=871.5999464000342
+stage_precision_time_s=534.7519113000017
+stage_single_fast_time_s=179.9995515999617
+stage_single_final_time_s=132.21501230000285
+stage_triplet_fast_time_s=8176.7518729
+stage_triplet_final_time_s=4821.112170799985
+cache_size=447428
+execution_time_s=15567.80656399997

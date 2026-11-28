@@ -1,0 +1,132 @@
+{
+  "de": {
+    "single_component": {
+      "category": "single_component",
+      "component_names": [
+        "МАП-1 23/1",
+        "ДРП"
+      ],
+      "mass_fractions": [
+        1.0,
+        0.0
+      ],
+      "mass_percentages": [
+        100.0,
+        0.0
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 525.0,
+      "omega_over_q": 0.15,
+      "W_pm_plus20_m3": 0.07058932783887607,
+      "feasible": true
+    },
+    "two_component": {
+      "category": "two_component",
+      "component_names": [
+        "БНГ-1355 25/1",
+        "УГ-1"
+      ],
+      "mass_fractions": [
+        0.848,
+        0.15200000000000002
+      ],
+      "mass_percentages": [
+        84.8,
+        15.200000000000003
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 700.0,
+      "omega_over_q": 0.175,
+      "W_pm_plus20_m3": 0.07025796948893817,
+      "feasible": true
+    },
+    "three_component": {
+      "category": "three_component",
+      "component_names": [
+        "БНГ-1355 25/1",
+        "НДТ-3 16/1",
+        "4/7 фл ВБП"
+      ],
+      "mass_fractions": [
+        0.45,
+        0.548,
+        0.0020000000000000018
+      ],
+      "mass_percentages": [
+        45.0,
+        54.800000000000004,
+        0.20000000000000018
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 650.0,
+      "omega_over_q": 0.175,
+      "W_pm_plus20_m3": 0.06932617146160912,
+      "feasible": true
+    }
+  },
+  "precision": {
+    "single_component": {
+      "category": "single_component",
+      "component_names": [
+        "МАП-1 23/1",
+        "ДРП"
+      ],
+      "mass_fractions": [
+        1.0,
+        0.0
+      ],
+      "mass_percentages": [
+        100.0,
+        0.0
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 527.0,
+      "omega_over_q": 0.151,
+      "W_pm_plus20_m3": 0.06948341992478273,
+      "feasible": true
+    },
+    "two_component": {
+      "category": "two_component",
+      "component_names": [
+        "БНГ-1355 25/1",
+        "УГ-1"
+      ],
+      "mass_fractions": [
+        0.848,
+        0.15200000000000002
+      ],
+      "mass_percentages": [
+        84.8,
+        15.200000000000003
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 691.0,
+      "omega_over_q": 0.179,
+      "W_pm_plus20_m3": 0.06913889776983648,
+      "feasible": true
+    },
+    "three_component": {
+      "category": "three_component",
+      "component_names": [
+        "БНГ-1355 25/1",
+        "НДТ-3 16/1",
+        "4/7 фл ВБП"
+      ],
+      "mass_fractions": [
+        0.45,
+        0.548,
+        0.0020000000000000018
+      ],
+      "mass_percentages": [
+        45.0,
+        54.800000000000004,
+        0.20000000000000018
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 650.0,
+      "omega_over_q": 0.175,
+      "W_pm_plus20_m3": 0.06932617146160912,
+      "feasible": true
+    }
+  }
+}

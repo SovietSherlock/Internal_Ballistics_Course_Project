@@ -210,7 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("direct", "sensitivity", "inverse", "inverse-z-b5"),
+        choices=("direct", "sensitivity", "inverse", "inverse-z-b5", "plot-solutions"),
         default="direct",
         help="сценарий запуска (по умолчанию: direct)",
     )
@@ -272,6 +272,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="каталог для результатов sensitivity/inverse",
+    )
+    parser.add_argument(
+        "--trajectory-root",
+        type=Path,
+        default=None,
+        help="корень Results/Inverse problem для графиков готовых решений",
     )
     parser.add_argument(
         "--terminal-log",

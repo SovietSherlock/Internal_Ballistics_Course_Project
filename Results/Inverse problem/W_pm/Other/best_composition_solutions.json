@@ -1,65 +1,132 @@
 {
-  "single_component": {
-    "category": "single_component",
-    "component_names": [
-      "180/57 Ш3 БП",
-      "4/7"
-    ],
-    "mass_fractions": [
-      1.0,
-      0.0
-    ],
-    "mass_percentages": [
-      100.0,
-      0.0
-    ],
-    "target_kind": "feasible",
-    "Delta_kg_m3": 825.0,
-    "omega_over_q": 0.175,
-    "W_pm_plus20_m3": 0.07223482241340126,
-    "feasible": true
+  "de": {
+    "single_component": {
+      "category": "single_component",
+      "component_names": [
+        "МАП-1 23/1",
+        "ДРП"
+      ],
+      "mass_fractions": [
+        1.0,
+        0.0
+      ],
+      "mass_percentages": [
+        100.0,
+        0.0
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 525.0,
+      "omega_over_q": 0.15,
+      "W_pm_plus20_m3": 0.06915506931926353,
+      "feasible": true
+    },
+    "two_component": {
+      "category": "two_component",
+      "component_names": [
+        "22/1 тр",
+        "11/1 УГ"
+      ],
+      "mass_fractions": [
+        0.996,
+        0.0040000000000000036
+      ],
+      "mass_percentages": [
+        99.6,
+        0.40000000000000036
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 725.0,
+      "omega_over_q": 0.175,
+      "W_pm_plus20_m3": 0.0688612196170045,
+      "feasible": true
+    },
+    "three_component": {
+      "category": "three_component",
+      "component_names": [
+        "18/1 тр",
+        "НДТ-3 18/1",
+        "22/1 тр"
+      ],
+      "mass_fractions": [
+        0.010000000000000002,
+        0.052000000000000005,
+        0.938
+      ],
+      "mass_percentages": [
+        1.0000000000000002,
+        5.2,
+        93.8
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 725.0,
+      "omega_over_q": 0.175,
+      "W_pm_plus20_m3": 0.06875510767712016,
+      "feasible": true
+    }
   },
-  "two_component": {
-    "category": "two_component",
-    "component_names": [
-      "НДТ-3 16/1",
-      "МАП-1 23/1"
-    ],
-    "mass_fractions": [
-      0.732,
-      0.268
-    ],
-    "mass_percentages": [
-      73.2,
-      26.8
-    ],
-    "target_kind": "feasible",
-    "Delta_kg_m3": 625.0,
-    "omega_over_q": 0.175,
-    "W_pm_plus20_m3": 0.07093898020422529,
-    "feasible": true
-  },
-  "three_component": {
-    "category": "three_component",
-    "component_names": [
-      "ДГ-3 17/1",
-      "7/1 УГ",
-      "МАП-1 23/1"
-    ],
-    "mass_fractions": [
-      0.054000000000000006,
-      0.018000000000000002,
-      0.9279999999999999
-    ],
-    "mass_percentages": [
-      5.4,
-      1.8000000000000003,
-      92.8
-    ],
-    "target_kind": "feasible",
-    "Delta_kg_m3": 550.0,
-    "omega_over_q": 0.15,
-    "W_pm_plus20_m3": 0.06932735562754157,
-    "feasible": true
+  "precision": {
+    "single_component": {
+      "category": "single_component",
+      "component_names": [
+        "МАП-1 23/1",
+        "ДРП"
+      ],
+      "mass_fractions": [
+        1.0,
+        0.0
+      ],
+      "mass_percentages": [
+        100.0,
+        0.0
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 530.0,
+      "omega_over_q": 0.149,
+      "W_pm_plus20_m3": 0.0687721067864985,
+      "feasible": true
+    },
+    "two_component": {
+      "category": "two_component",
+      "component_names": [
+        "22/1 тр",
+        "11/1 УГ"
+      ],
+      "mass_fractions": [
+        0.996,
+        0.0040000000000000036
+      ],
+      "mass_percentages": [
+        99.6,
+        0.40000000000000036
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 716.0,
+      "omega_over_q": 0.179,
+      "W_pm_plus20_m3": 0.06779901124166882,
+      "feasible": true
+    },
+    "three_component": {
+      "category": "three_component",
+      "component_names": [
+        "18/1 тр",
+        "НДТ-3 18/1",
+        "22/1 тр"
+      ],
+      "mass_fractions": [
+        0.010000000000000002,
+        0.052000000000000005,
+        0.938
+      ],
+      "mass_percentages": [
+        1.0000000000000002,
+        5.2,
+        93.8
+      ],
+      "target_kind": "feasible",
+      "Delta_kg_m3": 715.0,
+      "omega_over_q": 0.179,
+      "W_pm_plus20_m3": 0.06784085522432684,
+      "feasible": true
+    }
   }
 }
