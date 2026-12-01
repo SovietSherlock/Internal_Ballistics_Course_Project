@@ -3,7 +3,7 @@
     "single_component": {
       "category": "single_component",
       "component_names": [
-        "МАП-1 23/1",
+        "БНГ-1355 25/1",
         "ДРП"
       ],
       "mass_fractions": [
@@ -15,52 +15,52 @@
         0.0
       ],
       "target_kind": "feasible",
-      "Delta_kg_m3": 525.0,
+      "Delta_kg_m3": 650.0,
       "omega_over_q": 0.15,
-      "W_pm_plus20_m3": 0.07058932783887607,
+      "W_pm_plus20_m3": 0.07468736572762293,
       "feasible": true
     },
     "two_component": {
       "category": "two_component",
       "component_names": [
-        "БНГ-1355 25/1",
-        "УГ-1"
+        "180/57 Ш3 БП",
+        "УГФ-1"
       ],
       "mass_fractions": [
-        0.848,
-        0.15200000000000002
+        0.884,
+        0.11599999999999999
       ],
       "mass_percentages": [
-        84.8,
-        15.200000000000003
+        88.4,
+        11.6
       ],
       "target_kind": "feasible",
-      "Delta_kg_m3": 700.0,
-      "omega_over_q": 0.175,
-      "W_pm_plus20_m3": 0.07025796948893817,
+      "Delta_kg_m3": 825.0,
+      "omega_over_q": 0.2,
+      "W_pm_plus20_m3": 0.0713687738257094,
       "feasible": true
     },
     "three_component": {
       "category": "three_component",
       "component_names": [
-        "БНГ-1355 25/1",
-        "НДТ-3 16/1",
-        "4/7 фл ВБП"
+        "180/57 Ш3 БП",
+        "16/1 тр",
+        "НДТ-3 18/1"
       ],
       "mass_fractions": [
-        0.45,
-        0.548,
-        0.0020000000000000018
+        0.686,
+        0.306,
+        0.007999999999999952
       ],
       "mass_percentages": [
-        45.0,
-        54.800000000000004,
-        0.20000000000000018
+        68.60000000000001,
+        30.599999999999998,
+        0.7999999999999952
       ],
       "target_kind": "feasible",
-      "Delta_kg_m3": 650.0,
+      "Delta_kg_m3": 750.0,
       "omega_over_q": 0.175,
-      "W_pm_plus20_m3": 0.06932617146160912,
+      "W_pm_plus20_m3": 0.0723476075043275,
       "feasible": true
     }
   },
@@ -68,7 +68,7 @@
     "single_component": {
       "category": "single_component",
       "component_names": [
-        "МАП-1 23/1",
+        "БНГ-1355 25/1",
         "ДРП"
       ],
       "mass_fractions": [
@@ -80,52 +80,52 @@
         0.0
       ],
       "target_kind": "feasible",
-      "Delta_kg_m3": 527.0,
-      "omega_over_q": 0.151,
-      "W_pm_plus20_m3": 0.06948341992478273,
+      "Delta_kg_m3": 645.0,
+      "omega_over_q": 0.159,
+      "W_pm_plus20_m3": 0.06774941216198185,
       "feasible": true
     },
     "two_component": {
       "category": "two_component",
       "component_names": [
-        "БНГ-1355 25/1",
-        "УГ-1"
+        "180/57 Ш3 БП",
+        "УГФ-1"
       ],
       "mass_fractions": [
-        0.848,
-        0.15200000000000002
+        0.884,
+        0.11599999999999999
       ],
       "mass_percentages": [
-        84.8,
-        15.200000000000003
+        88.4,
+        11.6
       ],
       "target_kind": "feasible",
-      "Delta_kg_m3": 691.0,
-      "omega_over_q": 0.179,
-      "W_pm_plus20_m3": 0.06913889776983648,
+      "Delta_kg_m3": 840.0,
+      "omega_over_q": 0.197,
+      "W_pm_plus20_m3": 0.07084026621056402,
       "feasible": true
     },
     "three_component": {
       "category": "three_component",
       "component_names": [
-        "БНГ-1355 25/1",
-        "НДТ-3 16/1",
-        "4/7 фл ВБП"
+        "180/57 Ш3 БП",
+        "16/1 тр",
+        "НДТ-3 18/1"
       ],
       "mass_fractions": [
-        0.45,
-        0.548,
-        0.0020000000000000018
+        0.686,
+        0.306,
+        0.007999999999999952
       ],
       "mass_percentages": [
-        45.0,
-        54.800000000000004,
-        0.20000000000000018
+        68.60000000000001,
+        30.599999999999998,
+        0.7999999999999952
       ],
       "target_kind": "feasible",
-      "Delta_kg_m3": 650.0,
-      "omega_over_q": 0.175,
-      "W_pm_plus20_m3": 0.06932617146160912,
+      "Delta_kg_m3": 726.0,
+      "omega_over_q": 0.185,
+      "W_pm_plus20_m3": 0.069561834978415,
       "feasible": true
     }
   }

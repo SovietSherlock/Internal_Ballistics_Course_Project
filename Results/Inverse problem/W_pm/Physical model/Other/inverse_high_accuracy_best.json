@@ -1,42 +1,42 @@
 {
   "powder_names": [
     "БНГ-1355 25/1",
-    "УГ-1"
+    "ДРП"
   ],
   "powder_a": "БНГ-1355 25/1",
-  "powder_b": "УГ-1",
+  "powder_b": "ДРП",
   "fractions": [
-    0.848,
-    0.15200000000000002
+    1.0,
+    0.0
   ],
-  "Delta_kg_m3": 700.0,
-  "omega_over_q": 0.175,
+  "Delta_kg_m3": 650.0,
+  "omega_over_q": 0.15,
   "n_cells": 600,
   "dt_s": 5e-07,
   "feasible": true,
   "metrics": {
     "v_mz_minus50_m_s": 700.0,
-    "p_max_plus20_mpa": 348.9141162078526,
-    "p_muzzle_plus50_mpa": 95.11256361036364,
-    "l_m_minus50_m": 4.785465455392928,
-    "v_mz_plus20_m_s": 700.0,
+    "p_max_plus20_mpa": 332.80828642756455,
+    "p_muzzle_plus50_mpa": 83.22267199478175,
+    "l_m_minus50_m": 5.367027863020767,
+    "v_mz_plus20_m_s": 700.0000000000001,
     "v_mz_plus50_m_s": 700.0,
-    "l_m_plus20_m": 3.1280036993582114,
-    "l_m_plus50_m": 2.652196620581152,
-    "p_m_max_minus50_mpa": 250.306542563201,
-    "p_m_max_plus20_mpa": 348.9141162078526,
-    "p_m_max_plus50_mpa": 412.4208965893754,
-    "eta_e_plus20": 0.4374889078251942,
-    "W_pm_plus20_m3": 0.07023175861945768
+    "l_m_plus20_m": 3.40574910654615,
+    "l_m_plus50_m": 2.860355115422837,
+    "p_m_max_minus50_mpa": 240.3849264085748,
+    "p_m_max_plus20_mpa": 332.80828642756455,
+    "p_m_max_plus50_mpa": 392.10858525484554,
+    "eta_e_plus20": 0.3545522894073113,
+    "W_pm_plus20_m3": 0.07466320998777551
   },
   "margins": {
-    "pressure_mpa": 1.0858837921473992,
-    "pressure_minus50_mpa": 99.69345743679901,
-    "pressure_plus20_mpa": 1.0858837921473992,
-    "pressure_plus50_mpa": -62.42089658937539,
-    "muzzle_pressure_hot_mpa": 4.887436389636363,
-    "length_m": 4.491996300641789,
-    "burn_position": 0.1625110921748058
+    "pressure_mpa": 17.191713572435447,
+    "pressure_minus50_mpa": 109.61507359142519,
+    "pressure_plus20_mpa": 17.191713572435447,
+    "pressure_plus50_mpa": -42.108585254845536,
+    "muzzle_pressure_hot_mpa": 16.77732800521825,
+    "length_m": 4.21425089345385,
+    "burn_position": 0.24544771059268866
   },
   "diagnostics": []
 }

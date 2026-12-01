@@ -110,6 +110,23 @@ class ZB5OptimizerTests(unittest.TestCase):
             )
         self.assertEqual(len(result.single_results), 3)
         self.assertEqual(len(result.final_single_results), 3)
+        self.assertTrue(all(len(item.evaluations) == 27 * 15 for item in result.single_results))
+        self.assertTrue(
+            all(
+                len(item.evaluations)
+                == (
+                    round(item.delta_window[1] - item.delta_window[0]) + 1
+                )
+                * (
+                    round(
+                        (item.charge_ratio_window[1] - item.charge_ratio_window[0])
+                        / 0.002
+                    )
+                    + 1
+                )
+                for item in result.precision_single_results
+            )
+        )
         self.assertTrue(all(result_item.powder_names for result_item in result.single_results))
         self.assertEqual(result.config.delta_values[0], 200.0)
         self.assertEqual(result.config.delta_values[-1], 850.0)
@@ -149,13 +166,12 @@ class ZB5OptimizerTests(unittest.TestCase):
         self.assertEqual(len(result.precision_triplet_results), 1)
         self.assertTrue(
             {
-                "zb5_single_de",
-                "zb5_single_final",
+                "zb5_single_full_grid",
+                "zb5_single_precision_grid",
                 "zb5_fast_pairs",
                 "zb5_final_pairs",
                 "zb5_fast_triplets",
                 "zb5_final_triplets",
-                "zb5_precision_single",
                 "zb5_precision_pair",
                 "zb5_precision_triplet",
             }.issubset(progress_events)
@@ -409,10 +425,10 @@ class ZB5OptimizerTests(unittest.TestCase):
             for name in graph_names:
                 self.assertTrue((output / "Graphs" / name).is_file(), name)
             self.assertIn(
-                "algorithm_version=zb5_evolutionary_search_with_local_refinement_v2",
+                "algorithm_version=zb5_exhaustive_single_grid_with_precision_v3",
                 run_log_text,
             )
-            self.assertIn("log_format_version=functional_stages_v1", run_log_text)
+            self.assertIn("log_format_version=functional_stages_v2", run_log_text)
             self.assertIn("preliminary_evaluation_complete=true", run_log_text)
             self.assertIn("evolutionary_search_complete=true", run_log_text)
             self.assertIn("local_refinement_complete=true", run_log_text)

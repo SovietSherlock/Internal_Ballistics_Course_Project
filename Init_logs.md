@@ -222,8 +222,9 @@ Python и сохраняет stdout подключённым к TTY. Поэто�
 ## 5. Полный ручной запуск всей оптимизации `W_pm`
 
 Актуальный batch соответствует задаче 43 из `CP_todo.md`. Запуск выполняется
-из корня проекта. Параметры Fast DE, подробной DE и precision-уточнения лучше
-задавать явно, чтобы лог запуска содержал полную постановку:
+из корня проекта. Параметры полного перебора одиночных составов, DE смешанных
+составов и precision-уточнения лучше задавать явно, чтобы лог запуска содержал
+полную постановку:
 
 ```powershell
 $terminalLog = 'Results\Inverse problem\W_pm\Physical model\Other\manual_all_compositions_terminal.log'
@@ -238,7 +239,7 @@ New-Item -ItemType Directory -Force -Path (Split-Path $terminalLog) | Out-Null
   --single-fast-limit 102 `
   --fast-pair-limit 300 `
   --fast-triplet-limit 2300 `
-  --single-final-top 15 `
+  --single-final-top 5 `
   --single-final-stride 17 `
   --pair-powder-stride 4 `
   --pair-final-top 45 `
@@ -266,15 +267,15 @@ Results/Inverse problem/W_pm/Physical model/Other/all_compositions_metadata.json
 Этапы полного batch:
 
 ```text
-→ Fast DE: 102 чистых порошка
+→ полный перебор coarse-сетки 27×15 для 102 чистых порошков
 → ранжирование и выбор порошков с позиций 4, 8, ..., 100
 → формирование 300 пар и 2300 троек из 25 выбранных порошков
 → Fast DE: 300 пар
 → подробная DE: top-45 и каждая 17-я оставшаяся пара, всего 60
 → Fast DE: 2300 троек
 → подробная DE: top-135 и каждая 33-я оставшаяся тройка, всего 200
-→ подробная DE: top-15 и каждая 17-я оставшаяся марка, всего 20
-→ precision top-3 каждой категории: 3 + 3 + 3 кандидата
+→ полный precision-перебор пяти лучших чистых порошков
+→ precision top-3 пар и троек: 3 + 3 кандидата
 → шесть итоговых карт
 → финальная сводная таблица в консоли и `Tables/final_summary.csv`
 
@@ -295,12 +296,12 @@ Precision: Delta step=1 кг/м³, omega/q step=0.002,
 
 ```text
 Сценарий: полный batch для 1-, 2- и 3-компонентных составов
-Fast DE: singles=102, pairs=300, triplets=2300
-Final DE: singles top/stride=15/17, pairs top/stride=45/17,
+Полный перебор singles=102 (27x15); Fast DE: pairs=300, triplets=2300
+Точный перебор singles top=5; Final DE: pairs top/stride=45/17,
           triplets top/stride=135/33; limits pairs/triplets=60/200;
           precision top/category=3
-Fast DE: 102 порошков, 300 пар, 2300 троек; выбрано порошков для комбинаций: 25
-Подробная DE: singles=20, pairs=60, triplets=200; precision: singles/pairs/triplets=3/3/3; cache=<...>
+Полный перебор: 102 порошка (27x15 на каждый), 300 пар, 2300 троек; выбрано порошков для комбинаций: 25
+Точный перебор singles=5; Final DE: pairs=60, triplets=200; precision pairs/triplets=3/3; cache=<...>
 Общее время: <...> с
 Лучшая однокомпонентная точка: <...>, W_pm=<...>
 Лучшая двухкомпонентная точка: <...>, W_pm=<...>
@@ -391,7 +392,9 @@ Results/Inverse problem/W_pm/Physical model/Other/pairwise_run.log
 
 ```text
 Results/Inverse problem/W_pm/Physical model/Tables/powder_fast_results.csv
+Results/Inverse problem/W_pm/Physical model/Tables/powder_full_grid_results.csv
 Results/Inverse problem/W_pm/Physical model/Tables/powder_screening.csv  # совместимый alias
+Results/Inverse problem/W_pm/Physical model/Tables/single_full_grid_results.csv
 Results/Inverse problem/W_pm/Physical model/Tables/single_fast_results.csv
 Results/Inverse problem/W_pm/Physical model/Tables/single_component_results.csv
 Results/Inverse problem/W_pm/Physical model/Tables/pair_fast_results.csv
@@ -420,9 +423,16 @@ Results/Inverse problem/W_pm/Physical model/Other/all_compositions_best.json
 Results/Inverse problem/W_pm/Physical model/Other/manual_all_compositions_terminal.log
 ```
 
+В batch-режиме каждый чистый порох сначала проходит полный coarse-перебор
+`27×15` точек (`Delta=200…850 кг/м³`, `omega/q=0,075…0,425`), затем пять
+лучших порохов проходят полный локальный precision-перебор с шагами
+`1 кг/м³` и `0,002`. Парные и тройные ветви используют прежние screening,
+эволюционный поиск и локальное уточнение.
+
 `all_compositions_run.log` содержит компактную машинную сводку: версию
-алгоритма, количества результатов, время стадий, параметры precision и размер
-кэша, а также физическую конфигурацию обратной задачи. `manual_all_compositions_terminal.log` содержит полный stdout/stderr,
+алгоритма, количества результатов одиночного полного перебора и точного
+уточнения, время стадий, параметры precision и размер кэша, а также физическую
+конфигурацию обратной задачи. `manual_all_compositions_terminal.log` содержит полный stdout/stderr,
 дублированный встроенным параметром `--terminal-log` без построчного pipe.
 
 Если глобальный оптимум является чистым порохом, в

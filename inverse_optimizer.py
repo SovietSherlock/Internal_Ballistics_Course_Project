@@ -93,10 +93,11 @@ DEFAULT_FAST_TRIPLET_LIMIT = (
     DEFAULT_TRIPLET_SCREEN_RANKED_LIMIT + DEFAULT_TRIPLET_SCREEN_RANDOM_LIMIT
 )
 
-# Параметры нового batch-конвейера W_pm. Fast и подробный DE сохраняют свои
-# исторические настройки, а эти константы задают только детерминированный
-# отбор кандидатов и финальное уточнение точности Delta/omega/q.
-DEFAULT_SINGLE_FINAL_TOP = 15
+# Параметры batch-конвейера W_pm. Для чистых порохов используется полный
+# перебор базовой сетки 27x15 и полный перебор точной локальной сетки пяти
+# лучших составов. Параметр ``DEFAULT_SINGLE_FINAL_TOP`` сохранён в API и CLI
+# как число лучших монозарядов для финального уточнения.
+DEFAULT_SINGLE_FINAL_TOP = 5
 DEFAULT_SINGLE_FINAL_STRIDE = 17
 DEFAULT_PAIR_POWDER_STRIDE = 4
 DEFAULT_PAIR_FINAL_TOP = 45
@@ -113,6 +114,8 @@ PRECISION_DELTA_STEP_KG_M3 = 1.0
 PRECISION_CHARGE_RATIO_STEP = 0.002
 PRECISION_DELTA_RADIUS_KG_M3 = 25.0
 PRECISION_CHARGE_RATIO_RADIUS = 0.025
+W_PM_ALGORITHM_VERSION = "w_pm_exhaustive_single_grid_with_precision_v2"
+W_PM_LOG_FORMAT_VERSION = "functional_stages_v2"
 
 # Фиксированные точки состава для дешёвого screening пар и троек. Граничные
 # точки сохраняются намеренно: текущая постановка допускает нулевую долю
@@ -874,6 +877,63 @@ def _evaluate_vectors(
             )
         )
     return evaluations
+
+
+def _run_single_full_grid(
+    powder_name: str,
+    reference_powder: str,
+    config: InverseSearchConfig,
+    *,
+    executor: Executor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    cache_lock: threading.Lock,
+    source: str,
+) -> InverseOptimizationResult:
+    """Полностью перебрать сетку Delta/omega/q для чистого пороха.
+
+    ``reference_powder`` нужен только для совместимости с общим контрактом
+    парной оценки: массовая доля первого компонента фиксирована равной 1.
+    Поэтому в этой функции нет ни случайной популяции, ни DE-мутаций.
+    """
+    started = time.perf_counter()
+    config.validate()
+    vectors = [
+        (float(delta_index), float(ratio_index), 1.0)
+        for delta_index in range(len(config.delta_values))
+        for ratio_index in range(len(config.charge_ratio_values))
+    ]
+    evaluations = _evaluate_vectors(
+        vectors,
+        powder_name,
+        reference_powder,
+        config,
+        cache,
+        executor,
+        generation=0,
+        source=source,
+        cache_lock=cache_lock,
+    )
+    best = min(evaluations, key=lambda item: item.score)
+    feasible = min(
+        (item for item in evaluations if item.point.feasible),
+        key=lambda item: item.score,
+        default=None,
+    )
+    return InverseOptimizationResult(
+        powder_a=powder_name,
+        powder_b=reference_powder,
+        config=config,
+        evaluations=evaluations,
+        history=[],
+        best_evaluation=best,
+        best_feasible=feasible,
+        stop_reason="full_grid",
+        execution_time_s=time.perf_counter() - started,
+        progression_snapshots=[
+            OptimizationSnapshot(0, source, best),
+        ],
+        evaluation_cache=cache,
+    )
 
 
 def _multicomponent_cache_key(
@@ -1800,7 +1860,7 @@ class PrecisionRefinementResult:
 
 @dataclass
 class AllCompositionOptimizationResult:
-    """Полный batch-результат Fast/Final DE и precision-уточнения."""
+    """Полный batch-результат поиска одиночных и смешанных составов."""
 
     config: InverseSearchConfig
     screening: PowderScreeningRun
@@ -1970,7 +2030,9 @@ class AllCompositionOptimizationResult:
             "top_powders": list(self.screening.top_powders),
             "screening_count": len(self.screening.results),
             "single_results_count": len(self.single_results),
+            "single_full_grid_count": len(self.single_results),
             "final_single_results_count": len(self.final_single_results),
+            "single_precision_grid_count": len(self.precision_single_results),
             "pair_screening_count": len(self.pair_screening_results),
             "candidate_pairs_count": len(self.candidate_pairs),
             "pair_fast_ranking_count": len(self.pair_screening_results),
@@ -3328,7 +3390,7 @@ def _powder_screening_from_fast_results(
     selected_powders: Sequence[str],
     execution_time_s: float,
 ) -> PowderScreeningRun:
-    """Сформировать совместимую сводку порошков из результатов Fast DE."""
+    """Сформировать совместимую сводку порошков из полного single-перебора."""
     by_name = {result.powder_a: result for result in fast_results}
     ranked = sorted(
         fast_results,
@@ -3594,6 +3656,107 @@ def _refine_top_category_results(
     return [item for item in refined if item is not None]
 
 
+def _refine_top_single_full_grid_results(
+    results: Sequence[InverseOptimizationResult],
+    *,
+    top_n: int,
+    executor: Executor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    cache_lock: threading.Lock,
+    workers: int,
+    progress_callback: ProgressCallback | None = None,
+) -> tuple[list[InverseOptimizationResult], list[PrecisionRefinementResult]]:
+    """Точно перебрать локальные сетки пяти лучших чистых порохов."""
+    if top_n <= 0:
+        raise SensitivityInputError("top_n должен быть положительным целым числом")
+    ordered = sorted(
+        results,
+        key=lambda item: _category_result_sort_key(
+            (item, _category_evaluation_for_result(item, 1))
+        ),
+    )[:top_n]
+    _notify_progress(progress_callback, "single_precision_grid", 0, len(ordered), {})
+    if not ordered:
+        return [], []
+
+    refined_results: list[InverseOptimizationResult | None] = [None] * len(ordered)
+    refinements: list[PrecisionRefinementResult | None] = [None] * len(ordered)
+
+    def run(index_and_result: tuple[int, InverseOptimizationResult]):
+        index, source_result = index_and_result
+        coarse = _category_evaluation_for_result(source_result, 1)
+        if coarse is None:
+            raise SensitivityInputError("Для чистого пороха отсутствует coarse-оценка")
+        started = time.perf_counter()
+        precision_config = _precision_config_for_evaluation(source_result.config, coarse)
+        refined_result = _run_single_full_grid(
+            source_result.powder_a,
+            source_result.powder_b,
+            precision_config,
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            source="single_precision_full_grid",
+        )
+        refined_evaluation = refined_result.best_feasible or min(
+            refined_result.evaluations,
+            key=lambda item: float(
+                item.point.metrics.get("W_pm_plus20_m3") or math.inf
+            ),
+        )
+        refinement = PrecisionRefinementResult(
+            category="single",
+            source_rank=int(getattr(source_result, "batch_rank", index + 1)),
+            source_result=source_result,
+            coarse_evaluation=coarse,
+            refined_evaluation=refined_evaluation,
+            evaluations=refined_result.evaluations,
+            delta_window=(
+                precision_config.delta_min_kg_m3,
+                precision_config.delta_max_kg_m3,
+            ),
+            charge_ratio_window=(
+                precision_config.charge_ratio_min,
+                precision_config.charge_ratio_max,
+            ),
+            execution_time_s=time.perf_counter() - started,
+        )
+        return index, refined_result, refinement
+
+    with ThreadPoolExecutor(max_workers=min(max(1, workers), len(ordered))) as pool:
+        future_to_index = {
+            pool.submit(run, item): item[0]
+            for item in enumerate(ordered)
+        }
+        completed = 0
+        for future in as_completed(future_to_index):
+            index, refined_result, refinement = future.result()
+            refined_results[index] = refined_result
+            refinements[index] = refinement
+            completed += 1
+            _notify_progress(
+                progress_callback,
+                "single_precision_grid",
+                completed,
+                len(ordered),
+                {
+                    "powder": refined_result.powder_a,
+                    "source_rank": refinement.source_rank,
+                    "evaluations": len(refined_result.evaluations),
+                    "refined_w_pm": refinement.refined_evaluation.point.metrics.get(
+                        "W_pm_plus20_m3"
+                    ),
+                    "Delta_kg_m3": refinement.refined_evaluation.delta_kg_m3,
+                    "omega_over_q": refinement.refined_evaluation.charge_ratio,
+                },
+            )
+
+    return (
+        [item for item in refined_results if item is not None],
+        [item for item in refinements if item is not None],
+    )
+
+
 def run_all_compositions_optimization(
     powders: Sequence[str] | None = None,
     config: InverseSearchConfig | None = None,
@@ -3621,14 +3784,12 @@ def run_all_compositions_optimization(
     cache_lock: threading.Lock | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> AllCompositionOptimizationResult:
-    """Выполнить полный W_pm batch с Fast/Final DE и precision-refinement.
+    """Выполнить полный W_pm batch.
 
-    В отличие от прежнего иерархического screening-конвейера, Fast DE сначала
-    запускается для всех 102 чистых порошков. После ранжирования выбираются 25
-    марок (каждая четвёртая позиция), затем полностью рассчитываются все 300
-    пар и 2300 троек этих марок. Подробный DE получает top/stride-подмножества,
-    а три лучших результата каждой категории дополнительно уточняются на
-    сетке Delta=1 кг/м³ и omega/q=0,002.
+    Для чистых порохов выполняется полный перебор базовой сетки 27x15, затем
+    пять лучших чистых составов уточняются полным перебором локальной сетки с
+    шагами Delta=1 кг/м³ и omega/q=0,002. Парные и тройные составы сохраняют
+    прежний screening/DE/precision-конвейер.
     """
     config = config or InverseSearchConfig()
     config.validate()
@@ -3664,68 +3825,59 @@ def run_all_compositions_optimization(
     try:
         fast_config = _screening_config(config)
 
-        # 1. Fast DE для всех чистых порошков. Для чистого состава alpha=1,
-        # поэтому DE оптимизирует только Delta и omega/q.
+        # 1. Полный перебор базовой сетки для всех чистых порошков.
         single_names = list(powder_names[: min(single_fast_limit, len(powder_names))])
         stage_started = time.perf_counter()
 
-        def run_fast_single(index: int, powder_name: tuple[str, ...]) -> InverseOptimizationResult:
-            reference = next(name for name in powder_names if name != powder_name[0])
-            return run_inverse_optimization(
-                powder_name[0],
-                reference,
-                replace(fast_config, seed=config.seed + 30_000 + index),
-                executor=worker_executor,
-                cache=shared_cache,
-                cache_lock=shared_cache_lock,
-                fixed_alpha=1.0,
-            )
-
-        single_results = _run_composition_stage(
-            [(name,) for name in single_names],
-            "single_de",
-            run_fast_single,
-            config.workers,
-            progress_callback,
-        )
-        stage_times["single_fast"] = time.perf_counter() - stage_started
-
-        ranked_single = _rank_optimization_results(single_results)
-        ranked_powder_names = [result.powder_a for _, result in ranked_single]
-        selected_single = _select_top_and_stride(
-            ranked_single,
-            single_final_top,
-            single_final_stride,
-        )
-        if len(selected_single) > len(single_results):
-            selected_single = selected_single[: len(single_results)]
-
-        final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
-
-        # 2. Подробная DE для 15 лучших и каждой 17-й оставшейся марки.
-        stage_started = time.perf_counter()
-
-        def run_final_single(
+        def run_full_grid_single(
             index: int,
             powder_name: tuple[str, ...],
         ) -> InverseOptimizationResult:
             reference = next(name for name in powder_names if name != powder_name[0])
-            return run_inverse_optimization(
+            return _run_single_full_grid(
                 powder_name[0],
                 reference,
-                replace(final_config, seed=config.seed + 60_000 + index),
+                config,
                 executor=worker_executor,
                 cache=shared_cache,
                 cache_lock=shared_cache_lock,
-                fixed_alpha=1.0,
+                source="single_full_grid",
             )
 
-        final_single_results = _run_composition_stage(
-            [(result.powder_a,) for _, _, result in selected_single],
-            "single_final",
-            run_final_single,
+        single_results = _run_composition_stage(
+            [(name,) for name in single_names],
+            "single_full_grid",
+            run_full_grid_single,
             config.workers,
             progress_callback,
+        )
+        stage_times["single_full_grid"] = time.perf_counter() - stage_started
+
+        ranked_single = _rank_optimization_results(single_results)
+        ranked_powder_names = [result.powder_a for _, result in ranked_single]
+        selected_single = [
+            (rank, "top", result)
+            for rank, result in ranked_single[: min(single_final_top, len(ranked_single))]
+        ]
+        for rank, source, result in selected_single:
+            _annotate_batch_result(
+                result,
+                rank=rank,
+                selection_source=source,
+                selected_for_final=True,
+            )
+
+        # 2. Полный перебор точной локальной сетки пяти лучших чистых
+        # составов. DE для однокомпонентных решений здесь не используется.
+        stage_started = time.perf_counter()
+        final_single_results, precision_single_results = _refine_top_single_full_grid_results(
+            [result for _, _, result in selected_single],
+            top_n=len(selected_single),
+            executor=worker_executor,
+            cache=shared_cache,
+            cache_lock=shared_cache_lock,
+            workers=config.workers,
+            progress_callback=progress_callback,
         )
         for metadata, result in zip(selected_single, final_single_results):
             rank, source, _ = metadata
@@ -3735,7 +3887,8 @@ def run_all_compositions_optimization(
                 selection_source=source,
                 selected_for_final=True,
             )
-        stage_times["single_final"] = time.perf_counter() - stage_started
+        stage_times["single_precision_grid"] = time.perf_counter() - stage_started
+        final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
 
         # 3. Сформировать список 25 марок. Правило буквально использует
         # 1-based позиции 4, 8, ..., 100 ранжированного списка.
@@ -3757,7 +3910,7 @@ def run_all_compositions_optimization(
             powder_names,
             single_results,
             selected_powders,
-            stage_times["single_fast"],
+            stage_times["single_full_grid"],
         )
 
         # 4. Fast DE для всех пар 25 выбранных марок.
@@ -3894,20 +4047,9 @@ def run_all_compositions_optimization(
             )
         stage_times["triplet_final"] = time.perf_counter() - stage_started
 
-        # 6. Финальное уточнение top-3 каждой категории на точной локальной
-        # сетке. Подробные DE-результаты остаются доступными отдельно.
+        # 6. Финальное уточнение top-3 пар и троек на точной локальной сетке.
+        # Для чистых порохов пять полных точных сеток уже выполнены выше.
         precision_started = time.perf_counter()
-        precision_single_results = _refine_top_category_results(
-            final_single_results,
-            1,
-            "single",
-            top_n=precision_top_per_category,
-            executor=worker_executor,
-            cache=shared_cache,
-            cache_lock=shared_cache_lock,
-            workers=config.workers,
-            progress_callback=progress_callback,
-        )
         precision_pair_results = _refine_top_category_results(
             final_pair_results,
             2,
@@ -3930,7 +4072,11 @@ def run_all_compositions_optimization(
             workers=config.workers,
             progress_callback=progress_callback,
         )
-        stage_times["precision"] = time.perf_counter() - precision_started
+        stage_times["precision_pair_triplet"] = time.perf_counter() - precision_started
+        stage_times["precision"] = (
+            stage_times["single_precision_grid"]
+            + stage_times["precision_pair_triplet"]
+        )
 
         return AllCompositionOptimizationResult(
             config=config,
@@ -4622,7 +4768,15 @@ def _save_all_composition_maps(
                 figure.colorbar(artist, ax=axis, label=r"$W_{pm}$, м³")
             axis.set_title(
                 f"{axis.get_title()}\n"
-                + ("Подробная DE" if stage == "de" else "Точное локальное уточнение")
+                + (
+                    (
+                        "Полный перебор базовой сетки"
+                        if coarse_map.category == "single_component"
+                        else "Подробная DE"
+                    )
+                    if stage == "de"
+                    else "Точное локальное уточнение"
+                )
             )
             figure.tight_layout()
             figure.savefig(graphs_dir / filename, dpi=180)
@@ -4981,17 +5135,24 @@ def save_all_compositions_optimization(
     powder_rows = [
         item.to_row(index) for index, item in enumerate(result.screening.results, 1)
     ]
+    _write_csv(tables_dir / "powder_full_grid_results.csv", powder_rows)
     _write_csv(tables_dir / "powder_fast_results.csv", powder_rows)
-    # Сохраняем старое имя как совместимый alias, но в строках явно указываем
-    # источник fast_de, чтобы файл больше не воспринимался как 12-точечный screening.
+    # Историческое имя сохраняется как совместимый alias; строка stage внутри
+    # файла явно указывает на полный перебор.
     _write_csv(tables_dir / "powder_screening.csv", powder_rows)
-    _write_csv(
-        tables_dir / "single_fast_results.csv",
-        [_optimization_row(item, "fast_single") for item in result.single_results],
-    )
+    single_full_grid_rows = [
+        _optimization_row(item, "single_full_grid") for item in result.single_results
+    ]
+    _write_csv(tables_dir / "single_full_grid_results.csv", single_full_grid_rows)
+    # Сохраняем историческое имя как совместимый alias, но строка явно
+    # обозначает полный перебор, а не Fast DE.
+    _write_csv(tables_dir / "single_fast_results.csv", single_full_grid_rows)
     _write_csv(
         tables_dir / "single_component_results.csv",
-        [_optimization_row(item, "final_single") for item in result.final_single_results],
+        [
+            _optimization_row(item, "single_precision_grid")
+            for item in result.final_single_results
+        ],
     )
     _write_csv(
         tables_dir / "pair_fast_results.csv",
@@ -5061,14 +5222,15 @@ def save_all_compositions_optimization(
     _write_json(
         other_dir / "all_compositions_metadata.json",
         {
-            "algorithm_version": "w_pm_fast_de_all_with_precision_v1",
+            "algorithm_version": W_PM_ALGORITHM_VERSION,
+            "log_format_version": W_PM_LOG_FORMAT_VERSION,
             "python_version": sys.version,
             "platform": platform.platform(),
             "workers": result.config.workers,
             "seed": result.config.seed,
             "screen_top_n": result.screening.top_n,
-            "single_fast_limit": len(result.single_results),
-            "single_final_limit": len(result.final_single_results),
+            "single_full_grid_count": len(result.single_results),
+            "single_precision_grid_count": len(result.precision_single_results),
             "selected_powders_count": len(result.screening.top_powders),
             "fast_pair_limit": len(result.fast_pair_results),
             "final_pair_limit": len(result.final_pair_results),
@@ -5101,9 +5263,10 @@ def save_all_compositions_optimization(
     (other_dir / "all_compositions_run.log").write_text(
         "\n".join(
             [
-                "algorithm_version=w_pm_fast_de_all_with_precision_v1",
-                f"powder_fast={len(result.single_results)}",
-                f"powder_final={len(result.final_single_results)}",
+                f"algorithm_version={W_PM_ALGORITHM_VERSION}",
+                f"log_format_version={W_PM_LOG_FORMAT_VERSION}",
+                f"single_full_grid={len(result.single_results)}",
+                f"single_precision_grid={len(result.precision_single_results)}",
                 f"selected_powders={len(result.screening.top_powders)}",
                 f"pair_fast={len(result.fast_pair_results)}",
                 f"pair_final={len(result.final_pair_results)}",
@@ -5114,10 +5277,14 @@ def save_all_compositions_optimization(
                 f"precision_triplet={len(result.precision_triplet_results)}",
                 f"precision_delta_step_kg_m3={PRECISION_DELTA_STEP_KG_M3}",
                 f"precision_omega_over_q_step={PRECISION_CHARGE_RATIO_STEP}",
+                f"single_coarse_grid_points={len(result.single_results[0].evaluations) if result.single_results else 0}",
+                f"single_precision_grid_points={len(result.precision_single_results[0].evaluations) if result.precision_single_results else 0}",
                 *[
                     f"stage_{name}_time_s={value}"
                     for name, value in sorted(result.stage_times_s.items())
                 ],
+                "single_full_grid_complete=true",
+                "single_precision_grid_complete=true",
                 f"cache_size={result.cache_size}",
                 f"execution_time_s={result.execution_time_s}",
                 *result.config.physics.log_lines(),

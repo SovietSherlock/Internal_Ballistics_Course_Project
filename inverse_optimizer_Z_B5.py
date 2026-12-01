@@ -107,8 +107,8 @@ ZB5_MAX_LENGTH_NAME = "L_max_m"
 ZB5_VOLUME_CRITERION_NAME = "W_pm_max_m3"
 ZB5_VOLUME_MAX_TEMPERATURE_NAME = "W_pm_max_temperature_C"
 ZB5_CRITERION_FORMULA = "J_T_length * W_pm_max_m3"
-ZB5_ALGORITHM_VERSION = "zb5_evolutionary_search_with_local_refinement_v2"
-ZB5_LOG_FORMAT_VERSION = "functional_stages_v1"
+ZB5_ALGORITHM_VERSION = "zb5_exhaustive_single_grid_with_precision_v3"
+ZB5_LOG_FORMAT_VERSION = "functional_stages_v2"
 
 # Диапазон Delta Z_B5 синхронизирован с обычной обратной задачей W_pm.
 ZB5_DELTA_MIN_KG_M3 = 200.0
@@ -894,6 +894,93 @@ def refine_zb5_single_powders(
     return results
 
 
+def _run_zb5_single_full_grid(
+    powder_name: str,
+    reference_powder: str,
+    config: InverseSearchConfig,
+    *,
+    executor: Executor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    cache_lock: threading.Lock,
+    source: str,
+) -> ZB5OptimizationResult:
+    """Полностью перебрать базовую или precision-сетку чистого пороха."""
+    started = time.perf_counter()
+    config.validate()
+    vectors = [
+        (float(delta_index), float(ratio_index), 1.0)
+        for delta_index in range(len(config.delta_values))
+        for ratio_index in range(len(config.charge_ratio_values))
+    ]
+    evaluations = _evaluate_zb5_vectors(
+        vectors,
+        (powder_name, reference_powder),
+        config,
+        cache,
+        executor,
+        generation=0,
+        source=source,
+        cache_lock=cache_lock,
+    )
+    best = min(evaluations, key=lambda item: item.score)
+    feasible = min(
+        (item for item in evaluations if item.point.feasible),
+        key=lambda item: item.score,
+        default=None,
+    )
+    return ZB5OptimizationResult(
+        powder_names=(powder_name, reference_powder),
+        config=config,
+        evaluations=evaluations,
+        history=[],
+        best_evaluation=best,
+        best_feasible=feasible,
+        stop_reason="full_grid",
+        execution_time_s=time.perf_counter() - started,
+        evaluation_cache=cache,
+    )
+
+
+def run_zb5_single_full_grid_powders(
+    powders: Sequence[str],
+    all_powders: Sequence[str],
+    config: InverseSearchConfig,
+    *,
+    executor: Executor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    cache_lock: threading.Lock,
+    progress_callback: ProgressCallback | None = None,
+) -> list[ZB5OptimizationResult]:
+    """Выполнить полный перебор 27x15 для выбранных чистых порошков."""
+    config = _zb5_grid_config(config)
+    config.validate()
+    names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
+    available = tuple(dict.fromkeys(name.strip() for name in all_powders if name.strip()))
+    if not names or len(available) < 2:
+        raise SensitivityInputError("Для полного перебора чистых составов нужны пороха")
+
+    def run_one(index: int, components: tuple[str, ...]) -> ZB5OptimizationResult:
+        powder_name = components[0]
+        reference = next(name for name in available if name != powder_name)
+        return _run_zb5_single_full_grid(
+            powder_name,
+            reference,
+            config,
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            source="zb5_single_full_grid",
+        )
+
+    return _run_zb5_composition_stage(
+        [(name,) for name in names],
+        "zb5_single_full_grid",
+        run_one,
+        config.workers,
+        progress_callback,
+    )
+
+
 def run_zb5_single_fast_powders(
     powders: Sequence[str],
     all_powders: Sequence[str],
@@ -978,7 +1065,7 @@ def _zb5_screening_from_fast_results(
     selected_powders: Sequence[str],
     execution_time_s: float,
 ) -> ZB5ScreeningRun:
-    """Сформировать совместимую сводку порошков из предварительной оценки."""
+    """Сформировать совместимую сводку порошков из полного single-перебора."""
     ranked = sorted(
         fast_results,
         key=lambda item: (
@@ -1217,6 +1304,114 @@ def _zb5_refine_top_category_results(
                 },
             )
     return [item for item in refined if item is not None]
+
+
+def _refine_top_zb5_single_full_grid_results(
+    results: Sequence[ZB5OptimizationResult],
+    *,
+    top_n: int,
+    executor: Executor | None,
+    cache: dict[tuple[Any, ...], MixturePoint],
+    cache_lock: threading.Lock,
+    workers: int,
+    progress_callback: ProgressCallback | None = None,
+) -> tuple[list[ZB5OptimizationResult], list[ZB5PrecisionRefinementResult]]:
+    """Полностью перебрать precision-сетку для лучших чистых порохов."""
+    if top_n <= 0:
+        raise SensitivityInputError("top_n должен быть положительным целым числом")
+    candidates = [
+        (result, _zb5_category_evaluation(result, 1))
+        for result in results
+    ]
+    candidates = [item for item in candidates if item[1] is not None]
+    ordered = sorted(
+        candidates,
+        key=lambda item: (
+            not item[1].point.feasible,
+            item[1].score,
+            _result_component_names(item[0]),
+        ),
+    )[:top_n]
+    _notify_progress(
+        progress_callback,
+        "zb5_single_precision_grid",
+        0,
+        len(ordered),
+        {},
+    )
+    if not ordered:
+        return [], []
+
+    refined_results: list[ZB5OptimizationResult | None] = [None] * len(ordered)
+    refinements: list[ZB5PrecisionRefinementResult | None] = [None] * len(ordered)
+
+    def run(
+        item: tuple[int, tuple[ZB5OptimizationResult, InverseEvaluation]],
+    ) -> tuple[int, ZB5OptimizationResult, ZB5PrecisionRefinementResult]:
+        index, (source_result, coarse) = item
+        started = time.perf_counter()
+        precision_config = _zb5_precision_config(source_result.config, coarse)
+        refined_result = _run_zb5_single_full_grid(
+            source_result.powder_a,
+            source_result.powder_b,
+            precision_config,
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            source="zb5_single_precision_full_grid",
+        )
+        refinement = ZB5PrecisionRefinementResult(
+            category="single",
+            source_rank=int(getattr(source_result, "batch_rank", index + 1)),
+            source_result=source_result,
+            coarse_evaluation=coarse,
+            refined_evaluation=(
+                refined_result.best_feasible or refined_result.best_evaluation
+            ),
+            evaluations=refined_result.evaluations,
+            delta_window=(
+                precision_config.delta_min_kg_m3,
+                precision_config.delta_max_kg_m3,
+            ),
+            charge_ratio_window=(
+                precision_config.charge_ratio_min,
+                precision_config.charge_ratio_max,
+            ),
+            execution_time_s=time.perf_counter() - started,
+        )
+        return index, refined_result, refinement
+
+    with ThreadPoolExecutor(max_workers=min(max(1, workers), len(ordered))) as pool:
+        future_to_index = {
+            pool.submit(run, item): item[0]
+            for item in enumerate(ordered)
+        }
+        completed = 0
+        for future in as_completed(future_to_index):
+            index, refined_result, refinement = future.result()
+            refined_results[index] = refined_result
+            refinements[index] = refinement
+            completed += 1
+            _notify_progress(
+                progress_callback,
+                "zb5_single_precision_grid",
+                completed,
+                len(ordered),
+                {
+                    "powder": refined_result.powder_a,
+                    "source_rank": refinement.source_rank,
+                    "evaluations": len(refined_result.evaluations),
+                    "best_z_b5": refinement.refined_evaluation.point.metrics.get(
+                        ZB5_CRITERION_NAME
+                    ),
+                    "Delta_kg_m3": refinement.refined_evaluation.delta_kg_m3,
+                    "omega_over_q": refinement.refined_evaluation.charge_ratio,
+                },
+            )
+    return (
+        [item for item in refined_results if item is not None],
+        [item for item in refinements if item is not None],
+    )
 
 
 def _screen_zb5_compositions(
@@ -1634,7 +1829,9 @@ class ZB5BatchResult:
             "top_powders": list(self.screening.top_powders),
             "screening_count": len(self.screening.results),
             "single_results_count": len(self.single_results),
+            "single_full_grid_count": len(self.single_results),
             "final_single_results_count": len(self.final_single_results),
+            "single_precision_grid_count": len(self.precision_single_results),
             "pair_screening_count": len(self.pair_screening_results),
             "candidate_pairs_count": len(self.candidate_pairs),
             "ranked_pairs_count": sum(
@@ -1792,12 +1989,10 @@ def run_all_zb5_compositions(
 ) -> ZB5BatchResult:
     """Выполнить полный пакетный поиск по критерию Z_B5.
 
-    Сначала выполняется предварительная оценка 102 чистых порошков, 300 пар
-    и 2300 троек. Для комбинаций используются 25 марок с позициями 4, 8,
-    ..., 100 рейтинга чистых порошков. Затем для отобранных кандидатов
-    выполняется эволюционный поиск, а три лучших результата каждой категории
-    дополнительно проходят локальное уточнение на точной сетке Delta/omega/q
-    с сохранением всех трёх температурных диагностик Z_B5.
+    Для чистых порохов выполняется полный перебор базовой сетки 27x15, после
+    чего пять лучших составов уточняются полным перебором локальной сетки с
+    шагами Delta=1 кг/м³ и omega/q=0,002. Парные и тройные составы сохраняют
+    прежний screening/DE/precision-конвейер.
     """
     config = config or InverseSearchConfig()
     config = _zb5_grid_config(config)
@@ -1830,10 +2025,10 @@ def run_all_zb5_compositions(
     try:
         fast_config = _screening_config(config)
 
-        # 1. Предварительная оценка всех чистых порошков.
+        # 1. Полный перебор базовой сетки для всех выбранных чистых порошков.
         stage_started = time.perf_counter()
         single_names = list(all_names[: min(single_fast_limit, len(all_names))])
-        singles = run_zb5_single_fast_powders(
+        singles = run_zb5_single_full_grid_powders(
             single_names,
             all_names,
             config,
@@ -1842,44 +2037,38 @@ def run_all_zb5_compositions(
             cache_lock=cache_lock,
             progress_callback=progress_callback,
         )
-        stage_times["single_fast"] = time.perf_counter() - stage_started
+        stage_times["single_full_grid"] = time.perf_counter() - stage_started
 
         ranked_singles = _rank_optimization_results(singles)
-        selected_singles = _select_top_and_stride(
-            ranked_singles,
-            single_final_top,
-            single_final_stride,
-        )[: len(singles)]
+        selected_singles = [
+            (rank, "top", result)
+            for rank, result in ranked_singles[
+                : min(single_final_top, len(ranked_singles))
+            ]
+        ]
+        for rank, source, result in selected_singles:
+            setattr(result, "batch_rank", rank)
+            setattr(result, "selection_source", source)
+            setattr(result, "selected_for_final", True)
         final_config = replace(config, alpha_step=ALPHA_FINAL_STEP)
 
-        # 2. Эволюционный поиск для 20 отобранных чистых порошков.
+        # 2. Полный перебор точной локальной сетки лучших чистых составов.
         stage_started = time.perf_counter()
-
-        def final_single(index: int, components: tuple[str, ...]) -> ZB5OptimizationResult:
-            powder_name = components[0]
-            reference = next(name for name in all_names if name != powder_name)
-            return run_zb5_optimization(
-                (powder_name, reference),
-                replace(final_config, seed=config.seed + 60_000 + index),
-                executor=executor,
-                cache=cache,
-                cache_lock=cache_lock,
-                fixed_alpha=1.0,
-            )
-
-        final_singles = _run_zb5_composition_stage(
-            [(result.powder_a,) for _, _, result in selected_singles],
-            "zb5_single_final",
-            final_single,
-            config.workers,
-            progress_callback,
+        final_singles, precision_single = _refine_top_zb5_single_full_grid_results(
+            [result for _, _, result in selected_singles],
+            top_n=len(selected_singles),
+            executor=executor,
+            cache=cache,
+            cache_lock=cache_lock,
+            workers=config.workers,
+            progress_callback=progress_callback,
         )
         for metadata, result in zip(selected_singles, final_singles):
             rank, source, _ = metadata
             setattr(result, "batch_rank", rank)
             setattr(result, "selection_source", source)
             setattr(result, "selected_for_final", True)
-        stage_times["single_final"] = time.perf_counter() - stage_started
+        stage_times["single_precision_grid"] = time.perf_counter() - stage_started
 
         ranked_powder_names = [result.powder_a for _, result in ranked_singles]
         selected_powders = _select_every_fourth_powder(
@@ -1894,7 +2083,7 @@ def run_all_zb5_compositions(
             all_names,
             singles,
             selected_powders,
-            stage_times["single_fast"],
+            stage_times["single_full_grid"],
         )
 
         # 3. Предварительная оценка полного набора пар выбранных порошков.
@@ -2013,19 +2202,9 @@ def run_all_zb5_compositions(
             setattr(result, "selected_for_final", True)
         stage_times["triplet_final"] = time.perf_counter() - stage_started
 
-        # 5. Локальное уточнение трёх лучших результатов каждой категории.
+        # 5. Локальное уточнение top-N пар и троек. Для чистых составов
+        # precision-перебор выполнен отдельной стадией выше.
         precision_started = time.perf_counter()
-        precision_single = _zb5_refine_top_category_results(
-            final_singles,
-            1,
-            "single",
-            top_n=precision_top_per_category,
-            executor=executor,
-            cache=cache,
-            cache_lock=cache_lock,
-            workers=config.workers,
-            progress_callback=progress_callback,
-        )
         precision_pair = _zb5_refine_top_category_results(
             final_pairs,
             2,
@@ -2048,7 +2227,11 @@ def run_all_zb5_compositions(
             workers=config.workers,
             progress_callback=progress_callback,
         )
-        stage_times["precision"] = time.perf_counter() - precision_started
+        stage_times["precision_pair_triplet"] = time.perf_counter() - precision_started
+        stage_times["precision"] = (
+            stage_times["single_precision_grid"]
+            + stage_times["precision_pair_triplet"]
+        )
         return ZB5BatchResult(
             config=config,
             screening=screening,
@@ -2338,6 +2521,11 @@ def _save_zb5_maps(
                 2: "two_component",
                 3: "three_component",
             }[count]
+            coarse_title = (
+                "полный перебор базовой сетки"
+                if count == 1
+                else "подробная DE"
+            )
             coarse_rows = _build_zb5_map_rows(
                 refinement.source_result,
                 refinement.coarse_evaluation,
@@ -2385,10 +2573,10 @@ def _save_zb5_maps(
             coarse_rows,
             coarse_evaluation,
             category,
-            graphs_dir,
-            f"best_{category}_Z_B5_de_map.png",
-            "подробная DE",
-        )
+                graphs_dir,
+                f"best_{category}_Z_B5_de_map.png",
+                coarse_title,
+            )
         _plot_zb5_map(
             precision_rows,
             precision_evaluation,
@@ -2417,17 +2605,26 @@ def save_zb5_batch(
     ):
         (graphs_dir / stale_name).unlink(missing_ok=True)
     _write_csv(tables_dir / "powder_screening_Z_B5.csv", [item.to_row(index) for index, item in enumerate(result.screening.results, 1)])
+    powder_rows = [
+        item.to_row(index) for index, item in enumerate(result.screening.results, 1)
+    ]
+    _write_csv(tables_dir / "powder_full_grid_results_Z_B5.csv", powder_rows)
+    _write_csv(tables_dir / "powder_fast_results_Z_B5.csv", powder_rows)
+    single_full_grid_rows = [
+        _zb5_result_row(item, "single_full_grid") for item in result.single_results
+    ]
     _write_csv(
-        tables_dir / "powder_fast_results_Z_B5.csv",
-        [item.to_row(index) for index, item in enumerate(result.screening.results, 1)],
+        tables_dir / "single_full_grid_results_Z_B5.csv",
+        single_full_grid_rows,
     )
-    _write_csv(
-        tables_dir / "single_fast_results_Z_B5.csv",
-        [_zb5_result_row(item, "fast_single") for item in result.single_results],
-    )
+    # Историческое имя оставлено как alias для внешних потребителей.
+    _write_csv(tables_dir / "single_fast_results_Z_B5.csv", single_full_grid_rows)
     _write_csv(
         tables_dir / "single_component_results_Z_B5.csv",
-        [_zb5_result_row(item, "final_single") for item in result.final_single_results],
+        [
+            _zb5_result_row(item, "single_precision_grid")
+            for item in result.final_single_results
+        ],
     )
     _write_csv(
         tables_dir / "pair_screening_Z_B5.csv",
@@ -2494,8 +2691,9 @@ def save_zb5_batch(
             "physics": result.config.physics.to_dict(),
             "config": result.config.to_dict(),
             "algorithm_version": ZB5_ALGORITHM_VERSION,
-            "single_fast_count": len(result.single_results),
-            "single_final_count": len(result.final_single_results),
+            "log_format_version": ZB5_LOG_FORMAT_VERSION,
+            "single_full_grid_count": len(result.single_results),
+            "single_precision_grid_count": len(result.precision_single_results),
             "selected_powders_count": len(result.screening.top_powders),
             "fast_pair_count": len(result.fast_pair_results),
             "final_pair_count": len(result.final_pair_results),
@@ -2540,8 +2738,8 @@ def save_zb5_batch(
                 f"charge_ratio_step={ZB5_OMEGA_OVER_Q_STEP}",
                 f"preliminary_powder_evaluations={len(result.screening.results)}",
                 f"selected_powders={len(result.screening.top_powders)}",
-                f"preliminary_single_evaluations={len(result.single_results)}",
-                f"evolutionary_single_searches={len(result.final_single_results)}",
+                f"single_full_grid={len(result.single_results)}",
+                f"single_precision_grid={len(result.precision_single_results)}",
                 f"preliminary_pair_evaluations={len(result.pair_screening_results)}",
                 f"preliminary_pair_searches={len(result.fast_pair_results)}",
                 f"evolutionary_pair_searches={len(result.final_pair_results)}",
@@ -2553,6 +2751,8 @@ def save_zb5_batch(
                 f"local_refinement_triplet_results={len(result.precision_triplet_results)}",
                 f"precision_delta_step_kg_m3={PRECISION_DELTA_STEP_KG_M3}",
                 f"precision_omega_over_q_step={PRECISION_CHARGE_RATIO_STEP}",
+                f"single_coarse_grid_points={len(result.single_results[0].evaluations) if result.single_results else 0}",
+                f"single_precision_grid_points={len(result.precision_single_results[0].evaluations) if result.precision_single_results else 0}",
                 f"single_final_top={DEFAULT_SINGLE_FINAL_TOP}",
                 f"single_final_stride={DEFAULT_SINGLE_FINAL_STRIDE}",
                 f"pair_powder_stride={DEFAULT_PAIR_POWDER_STRIDE}",
@@ -2560,13 +2760,15 @@ def save_zb5_batch(
                 f"pair_final_stride={DEFAULT_PAIR_FINAL_STRIDE}",
                 f"triplet_final_top={DEFAULT_TRIPLET_FINAL_TOP}",
                 f"triplet_final_stride={DEFAULT_TRIPLET_FINAL_STRIDE}",
-                f"preliminary_evaluation_single_time_s={result.stage_times_s.get('single_fast', 0.0)}",
-                f"evolutionary_search_single_time_s={result.stage_times_s.get('single_final', 0.0)}",
+                f"single_full_grid_time_s={result.stage_times_s.get('single_full_grid', 0.0)}",
+                f"single_precision_grid_time_s={result.stage_times_s.get('single_precision_grid', 0.0)}",
                 f"preliminary_evaluation_pair_time_s={result.stage_times_s.get('pair_fast', 0.0)}",
                 f"evolutionary_search_pair_time_s={result.stage_times_s.get('pair_final', 0.0)}",
                 f"preliminary_evaluation_triplet_time_s={result.stage_times_s.get('triplet_fast', 0.0)}",
                 f"evolutionary_search_triplet_time_s={result.stage_times_s.get('triplet_final', 0.0)}",
                 f"local_refinement_time_s={result.stage_times_s.get('precision', 0.0)}",
+                "single_full_grid_complete=true",
+                "single_precision_grid_complete=true",
                 "preliminary_evaluation_complete=true",
                 "evolutionary_search_complete=true",
                 "local_refinement_complete=true",
@@ -2642,10 +2844,10 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
         f"omega/q={ZB5_GRAPH_OMEGA_OVER_Q_TICK:g}"
     )
     print(
-        f"Предварительная оценка: singles={args.single_fast_limit}, "
+        f"Полный перебор singles={args.single_fast_limit} (27x15); "
         f"pairs={args.fast_pair_limit}, triplets={args.fast_triplet_limit}; "
-        f"эволюционный поиск: singles top/stride={args.single_final_top}/{args.single_final_stride}, "
-        f"pairs top/stride={args.pair_final_top}/{args.pair_final_stride}, "
+        f"точный перебор singles top={args.single_final_top}; "
+        f"эволюционный поиск пар top/stride={args.pair_final_top}/{args.pair_final_stride}, "
         f"triplets top/stride={args.triplet_final_top}/{args.triplet_final_stride}; "
         f"лимиты пар/троек={args.final_pair_limit}/{args.final_triplet_limit}; "
         f"локальное уточнение top/category={args.precision_top_per_category}"
@@ -2674,15 +2876,15 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     )
     progress.finish()
     print(
-        f"Предварительная оценка: {len(batch.single_results)} порошков, "
+        f"Полный перебор: {len(batch.single_results)} порошков (27x15 на каждый), "
         f"{len(batch.fast_pair_results)} пар, {len(batch.fast_triplet_results)} троек; "
         f"выбрано порошков для комбинаций: {len(batch.screening.top_powders)}"
     )
     print(
-        f"Эволюционный поиск: singles={len(batch.final_single_results)}, "
-        f"pairs={len(batch.final_pair_results)}, triplets={len(batch.final_triplet_results)}; "
-        f"локальное уточнение: singles/pairs/triplets="
-        f"{len(batch.precision_single_results)}/"
+        f"Точный перебор singles={len(batch.precision_single_results)}; "
+        f"эволюционный поиск: pairs={len(batch.final_pair_results)}, "
+        f"triplets={len(batch.final_triplet_results)}; "
+        f"локальное уточнение pairs/triplets="
         f"{len(batch.precision_pair_results)}/"
         f"{len(batch.precision_triplet_results)}; cache={batch.cache_size}"
     )
@@ -2708,7 +2910,12 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--de-cr", type=float, default=0.8)
     parser.add_argument("--screen-top-n", type=int, default=DEFAULT_SCREEN_TOP_POWDERS)
     parser.add_argument("--fast-pair-limit", type=int, default=DEFAULT_BATCH_PAIR_FAST_LIMIT)
-    parser.add_argument("--single-fast-limit", type=int, default=DEFAULT_BATCH_SINGLE_FAST_LIMIT)
+    parser.add_argument(
+        "--single-fast-limit",
+        type=int,
+        default=DEFAULT_BATCH_SINGLE_FAST_LIMIT,
+        help="сколько чистых порошков направить на полный перебор сетки 27x15",
+    )
     parser.add_argument("--fast-triplet-limit", type=int, default=DEFAULT_BATCH_TRIPLET_FAST_LIMIT)
     parser.add_argument("--pair-screen-ranked-limit", type=int, default=DEFAULT_PAIR_SCREEN_RANKED_LIMIT)
     parser.add_argument("--pair-screen-random-limit", type=int, default=DEFAULT_PAIR_SCREEN_RANDOM_LIMIT)
@@ -2716,8 +2923,18 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--triplet-screen-random-limit", type=int, default=DEFAULT_TRIPLET_SCREEN_RANDOM_LIMIT)
     parser.add_argument("--final-pair-limit", type=int, default=60)
     parser.add_argument("--final-triplet-limit", type=int, default=200)
-    parser.add_argument("--single-final-top", type=int, default=DEFAULT_SINGLE_FINAL_TOP)
-    parser.add_argument("--single-final-stride", type=int, default=DEFAULT_SINGLE_FINAL_STRIDE)
+    parser.add_argument(
+        "--single-final-top",
+        type=int,
+        default=DEFAULT_SINGLE_FINAL_TOP,
+        help="число лучших чистых составов для полного точного перебора",
+    )
+    parser.add_argument(
+        "--single-final-stride",
+        type=int,
+        default=DEFAULT_SINGLE_FINAL_STRIDE,
+        help="сохранённый параметр совместимости; для singles не используется",
+    )
     parser.add_argument("--pair-powder-stride", type=int, default=DEFAULT_PAIR_POWDER_STRIDE)
     parser.add_argument("--pair-final-top", type=int, default=DEFAULT_PAIR_FINAL_TOP)
     parser.add_argument("--pair-final-stride", type=int, default=DEFAULT_PAIR_FINAL_STRIDE)

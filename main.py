@@ -89,6 +89,8 @@ class ConsoleProgressReporter:
         "single_de": "Fast DE по чистым порошкам",
         "single_fast": "Fast DE по чистым порошкам",
         "single_final": "Подробная DE по чистым порошкам",
+        "single_full_grid": "Полный перебор сетки чистых порошков",
+        "single_precision_grid": "Точный полный перебор пяти чистых порошков",
         "fast_de": "Fast DE по парам",
         "fast_pairs": "Fast DE по парам",
         "fast_triplets": "Fast DE по тройкам",
@@ -106,6 +108,8 @@ class ConsoleProgressReporter:
         "zb5_single": "Z_B5 уточнение одиночных",
         "zb5_single_de": "Z_B5 предварительная оценка одиночных составов",
         "zb5_single_final": "Z_B5 эволюционный поиск одиночных составов",
+        "zb5_single_full_grid": "Z_B5 полный перебор сетки чистых составов",
+        "zb5_single_precision_grid": "Z_B5 точный полный перебор пяти чистых составов",
         "zb5_pair_screening": "Z_B5 предварительная оценка пар",
         "zb5_triplet_screening": "Z_B5 предварительная оценка троек",
         "zb5_fast_pairs": "Z_B5 предварительная оценка пар",
@@ -309,7 +313,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--single-fast-limit",
         type=int,
         default=102,
-        help="сколько чистых порошков направить на предварительную оценку",
+        help="сколько чистых порошков направить на полный перебор сетки 27x15",
     )
     parser.add_argument(
         "--fast-pair-limit",
@@ -362,14 +366,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--single-final-top",
         type=int,
-        default=15,
-        help="число лучших порошков для эволюционного поиска",
+        default=5,
+        help="число лучших чистых составов для полного точного перебора",
     )
     parser.add_argument(
         "--single-final-stride",
         type=int,
         default=17,
-        help="шаг отбора оставшихся порошков для эволюционного поиска",
+        help="сохранённый параметр совместимости; для singles не используется",
     )
     parser.add_argument(
         "--pair-powder-stride",
@@ -470,10 +474,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
             print("Сценарий: полный batch для 1-, 2- и 3-компонентных составов")
             print(
-                f"Fast DE: singles={args.single_fast_limit}, pairs={args.fast_pair_limit}, "
-                f"triplets={args.fast_triplet_limit}; "
-                f"Final DE: singles top/stride={args.single_final_top}/{args.single_final_stride}, "
-                f"pairs top/stride={args.pair_final_top}/{args.pair_final_stride}, "
+                f"Полный перебор singles={args.single_fast_limit} (27x15); "
+                f"Fast DE: pairs={args.fast_pair_limit}, triplets={args.fast_triplet_limit}; "
+                f"Точный перебор singles top={args.single_final_top}; "
+                f"Final DE: pairs top/stride={args.pair_final_top}/{args.pair_final_stride}, "
                 f"triplets top/stride={args.triplet_final_top}/{args.triplet_final_stride}; "
                 f"limits pairs/triplets={args.final_pair_limit}/{args.final_triplet_limit}; "
                 f"precision top/category={args.precision_top_per_category}"
@@ -502,16 +506,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             progress.finish()
             print(
-                f"Fast DE: {len(batch.single_results)} порошков, "
+                f"Полный перебор: {len(batch.single_results)} порошков (27x15 на каждый), "
                 f"{len(batch.fast_pair_results)} пар, {len(batch.fast_triplet_results)} троек; "
                 f"выбрано порошков для комбинаций: {len(batch.screening.top_powders)}"
             )
             print(
-                f"Подробная DE: singles={len(batch.final_single_results)}, "
-                f"pairs={len(batch.final_pair_results)}, "
+                f"Точный перебор singles={len(batch.precision_single_results)}, "
+                f"Final DE: pairs={len(batch.final_pair_results)}, "
                 f"triplets={len(batch.final_triplet_results)}; "
-                f"precision: singles/pairs/triplets="
-                f"{len(batch.precision_single_results)}/"
+                f"precision pairs/triplets="
                 f"{len(batch.precision_pair_results)}/"
                 f"{len(batch.precision_triplet_results)}; "
                 f"cache={batch.cache_size}"

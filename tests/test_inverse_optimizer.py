@@ -351,6 +351,9 @@ class InverseOptimizerTests(unittest.TestCase):
             )
         self.assertEqual(len(result.single_results), 3)
         self.assertEqual(len(result.final_single_results), 3)
+        self.assertTrue(all(len(item.evaluations) == 27 * 15 for item in result.single_results))
+        self.assertEqual(len(result.precision_single_results), 3)
+        self.assertTrue(all(item.category == "single" for item in result.precision_single_results))
         self.assertEqual(len(result.pair_screening_results), 1)
         self.assertEqual(len(result.triplet_screening_results), 1)
         self.assertEqual(len(result.candidate_pairs), 1)
@@ -367,12 +370,12 @@ class InverseOptimizerTests(unittest.TestCase):
         self.assertIsNotNone(result.best_three_candidate)
         self.assertTrue(
                 {
-                    "single_final",
+                    "single_full_grid",
+                    "single_precision_grid",
                     "fast_pairs",
                     "final_pairs",
                     "fast_triplets",
                     "final_triplets",
-                    "precision_single",
                     "precision_pair",
                     "precision_triplet",
                 }.issubset(progress_events)

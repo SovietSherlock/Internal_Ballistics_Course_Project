@@ -148,15 +148,16 @@
       "T_w0_mode": "auto:T_0"
     }
   },
-  "algorithm_version": "zb5_evolutionary_search_with_local_refinement_v2",
-  "single_fast_count": 102,
-  "single_final_count": 20,
+  "algorithm_version": "zb5_exhaustive_single_grid_with_precision_v3",
+  "log_format_version": "functional_stages_v2",
+  "single_full_grid_count": 102,
+  "single_precision_grid_count": 5,
   "selected_powders_count": 25,
   "fast_pair_count": 300,
   "final_pair_count": 60,
   "fast_triplet_count": 2300,
   "final_triplet_count": 200,
-  "precision_single_count": 3,
+  "precision_single_count": 5,
   "precision_pair_count": 3,
   "precision_triplet_count": 3,
   "precision_top_per_category": 3,
@@ -164,7 +165,7 @@
   "precision_omega_over_q_step": 0.002,
   "precision_delta_radius_kg_m3": 25.0,
   "precision_omega_over_q_radius": 0.025,
-  "single_final_top": 15,
+  "single_final_top": 5,
   "single_final_stride": 17,
   "pair_powder_stride": 4,
   "pair_final_top": 45,
@@ -172,14 +173,15 @@
   "triplet_final_top": 135,
   "triplet_final_stride": 33,
   "stage_times_s": {
-    "single_fast": 203.5804855000024,
-    "single_final": 177.57451840001158,
-    "pair_fast": 968.3927384999988,
-    "pair_final": 1099.2932217999914,
-    "triplet_fast": 9111.226479100005,
-    "triplet_final": 6090.015297599981,
-    "precision": 696.0187798000115
+    "single_full_grid": 4288.00704409997,
+    "single_precision_grid": 334.3954821000225,
+    "pair_fast": 1005.6746669000131,
+    "pair_final": 1095.135950899974,
+    "triplet_fast": 9376.152766699961,
+    "triplet_final": 6267.5041424999945,
+    "precision_pair_triplet": 482.28308289998677,
+    "precision": 816.6785650000093
   },
-  "cache_size": 446600,
-  "execution_time_s": 18346.12848519998
+  "cache_size": 483362,
+  "execution_time_s": 22849.1738624
 }

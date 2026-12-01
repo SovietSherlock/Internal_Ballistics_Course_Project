@@ -32,10 +32,11 @@ Z_B5 = J_T^(L) * W_pm_max → min
 
 Полный запуск соответствует обновлённому batch-конвейеру `Z_B5`:
 
-- предварительная оценка 102 чистых порошков;
+- полный перебор сетки `27x15` для 102 чистых порошков;
 - выбор 25 порошков по позициям 4, 8, ..., 100 рейтинга;
-- эволюционный поиск для 20 чистых составов, 60 пар и 200 троек;
-- локальное уточнение трёх лучших результатов каждой категории с шагами `Delta=1 кг/м³` и
+- полный precision-перебор пяти лучших чистых составов;
+- эволюционный поиск для 60 пар и 200 троек;
+- локальное уточнение трёх лучших пар и троек с шагами `Delta=1 кг/м³` и
   `omega/q=0.002`.
 
 Для сохранения полного stdout/stderr используется встроенный параметр
@@ -53,7 +54,7 @@ New-Item -ItemType Directory -Force -Path (Split-Path $terminalLog) | Out-Null
   --single-fast-limit 102 `
   --fast-pair-limit 300 `
   --fast-triplet-limit 2300 `
-  --single-final-top 15 `
+  --single-final-top 5 `
   --single-final-stride 17 `
   --pair-powder-stride 4 `
   --pair-final-top 45 `
@@ -114,7 +115,8 @@ New-Item -ItemType Directory -Force -Path (Split-Path $terminalLog) | Out-Null
 Пример формата прогресса:
 
 ```text
-Z_B5 предварительная оценка одиночных составов: [##############--------------] 51/102 (50.0%) ETA 00:42 | Z_B5=0.121147
+Z_B5 полный перебор сетки чистых составов: [##############--------------] 51/102 (50.0%) ETA 00:42 | Z_B5=0.121147
+Z_B5 точный полный перебор пяти чистых составов: [##############--------------] 3/5 (60.0%) ETA 00:42 | Z_B5=0.119812
 Z_B5 эволюционный поиск пар: [################------------] 36/60 (60.0%) ETA 01:25 | Z_B5=0.0846317
 Z_B5 предварительная оценка троек: [################------------] 1472/2300 (64.0%) ETA 08:40 | Z_B5=0.0839123
 Z_B5 локальное уточнение троек: [############################] 3/3 (100.0%) ETA --:-- | Z_B5=0.0837712
@@ -132,6 +134,8 @@ Results/Inverse problem/Z_B5/Tables/final_summary_Z_B5.csv
 Results/Inverse problem/Z_B5/Tables/best_Z_B5_maps.csv
 Results/Inverse problem/Z_B5/Tables/precision_Z_B5_maps.csv
 Results/Inverse problem/Z_B5/Tables/powder_fast_results_Z_B5.csv
+Results/Inverse problem/Z_B5/Tables/powder_full_grid_results_Z_B5.csv
+Results/Inverse problem/Z_B5/Tables/single_full_grid_results_Z_B5.csv
 Results/Inverse problem/Z_B5/Tables/single_fast_results_Z_B5.csv
 Results/Inverse problem/Z_B5/Tables/single_component_results_Z_B5.csv
 Results/Inverse problem/Z_B5/Tables/pair_fast_results_Z_B5.csv
@@ -160,10 +164,16 @@ Results/Inverse problem/Z_B5/Other/manual_Z_B5_terminal.log
 `L_max_temperature_C`, `W_0_m3`, `W_pm_max_m3`,
 `W_pm_max_temperature_C` и итоговый `Z_B5`.
 
-`Z_B5_run.log` содержит компактную машинную сводку количества результатов,
-времени функциональных операций, параметров локального уточнения и размера
-кэша. В конце файла записываются признаки завершения предварительной оценки,
-эволюционного поиска, локального уточнения, построения карт и сохранения.
+Для чистых порохов batch-режим выполняет полный coarse-перебор `27×15` точек,
+затем пять лучших составов проходят полный локальный precision-перебор с
+шагами `1 кг/м³` и `0,002`. Ветви пар и троек не изменяются.
+
+`Z_B5_run.log` содержит компактную машинную сводку количества результатов
+полного перебора одиночных составов и их точного уточнения, времени
+функциональных операций, параметров локального уточнения и размера кэша.
+В конце файла записываются признаки завершения полного coarse-перебора,
+точного перебора пяти singles, эволюционного поиска пар и троек, локального
+уточнения, построения карт и сохранения.
 Полный stdout/stderr ручного запуска сохраняется через `--terminal-log` в
 `manual_Z_B5_terminal.log`. Предыдущий запуск перед обновлением формата
 сохранён в `Other/archive/2026-11-25_full_run/`.
