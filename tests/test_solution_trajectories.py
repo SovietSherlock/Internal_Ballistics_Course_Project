@@ -118,9 +118,9 @@ class SolutionTrajectoryTests(unittest.TestCase):
     def test_zb5_mixture_pressure_legend_is_bottom_centered(self) -> None:
         solution = BestSolution(
             criterion="Z_B5",
-            category="two_component",
-            component_names=("A", "B"),
-            fractions=(0.75, 0.25),
+            category="single_component",
+            component_names=("A", "ДРП"),
+            fractions=(1.0, 0.0),
             delta_kg_m3=500.0,
             charge_ratio=0.2,
             score=0.1,

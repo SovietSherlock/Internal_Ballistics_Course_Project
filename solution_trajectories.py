@@ -40,7 +40,7 @@ CATEGORY_ORDER = ("single_component", "two_component", "three_component")
 TARGET_VELOCITY_M_S = 700.0
 TRAJECTORY_FIGSIZE_INCHES = (10.5, 11)
 ZB5_BOTTOM_PRESSURE_LEGEND_CATEGORIES = frozenset(
-    {"two_component", "three_component"}
+    {"single_component", "two_component", "three_component"}
 )
 FULL_BURN_MARKERS = {
     1: "^",  # треугольник основанием вверх
