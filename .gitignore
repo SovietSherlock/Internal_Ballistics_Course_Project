@@ -3,6 +3,11 @@ LAB_TODO.md
 CP_todo.md
 draft_report.md
 
+# Временные файлы Markdown → LaTeX → PDF.
+.rpz_build.*
+.rpz_debug.*
+rpz_build.*
+
 # Локальные артефакты выполнения и кэш Python.
 __pycache__/
 Results/Direct problem/Graphs/*.png
