@@ -462,6 +462,21 @@ BODY_NO_INDENT = ParagraphStyle(
     parent=BODY,
     firstLineIndent=0,
 )
+# ReportLab при использовании inline-векторных формул может немного
+# перерастянуть межсловные интервалы в выровненном абзаце. Внутренний запас
+# не изменяет внешние поля документа, но гарантирует, что текст таких
+# абзацев не попадёт в правое поле.
+INLINE_MATH_RIGHT_INSET = 24
+BODY_MATH = ParagraphStyle(
+    "BodyMath",
+    parent=BODY,
+    rightIndent=INLINE_MATH_RIGHT_INSET,
+)
+BODY_MATH_NO_INDENT = ParagraphStyle(
+    "BodyMathNoIndent",
+    parent=BODY_NO_INDENT,
+    rightIndent=INLINE_MATH_RIGHT_INSET,
+)
 H1 = ParagraphStyle(
     "Heading1",
     parent=styles["Heading1"],
@@ -597,6 +612,12 @@ TITLE = ParagraphStyle(
 
 def p(text: str, style: ParagraphStyle = BODY) -> Paragraph:
     """Создать абзац с векторными MathType-подобными inline-формулами."""
+    if "$" in text:
+        if style is BODY:
+            style = BODY_MATH
+        elif style is BODY_NO_INDENT:
+            style = BODY_MATH_NO_INDENT
+
     def escape_text(value: str) -> str:
         # Явный маркер переноса используется только в узких табличных
         # заголовках; весь остальной пользовательский текст экранируется как
