@@ -26,6 +26,7 @@ from inverse_problem import (
 
 
 DEFAULT_INVERSE_RESULTS_ROOT = PROJECT_ROOT / "Results" / "Inverse problem"
+WPM_ENGINEERING_RESULTS_SUBROOT = Path("W_pm") / "Physical model"
 DEFAULT_TEMPERATURES = (
     ("minus50", -50.0, 223.15),
     ("plus20", 20.0, 293.15),
@@ -96,13 +97,27 @@ def _read_json(path: Path) -> dict[str, Any]:
     return value
 
 
+def _criterion_results_root(criterion: str, inverse_results_root: Path) -> Path:
+    """Вернуть корень актуального профиля расчётов критерия.
+
+    В каталоге W_pm сохранён исторический запуск без теплообмена и
+    противодавления. Инженерный batch находится в отдельном профиле
+    ``Physical model``; использование старого каталога здесь недопустимо,
+    поскольку оно незаметно меняет физическую постановку графиков.
+    """
+    if criterion == "W_pm":
+        return inverse_results_root / WPM_ENGINEERING_RESULTS_SUBROOT
+    if criterion == "Z_B5":
+        return inverse_results_root / "Z_B5"
+    raise ValueError(f"Неизвестный критерий: {criterion}")
+
+
 def _summary_path(criterion: str, inverse_results_root: Path) -> Path:
     """Вернуть путь к актуальной JSON-сводке критерия."""
+    results_root = _criterion_results_root(criterion, inverse_results_root)
     if criterion == "W_pm":
-        return inverse_results_root / "W_pm" / "Other" / "all_compositions_best.json"
-    if criterion == "Z_B5":
-        return inverse_results_root / "Z_B5" / "Other" / "Z_B5_best.json"
-    raise ValueError(f"Неизвестный критерий: {criterion}")
+        return results_root / "Other" / "all_compositions_best.json"
+    return results_root / "Other" / "Z_B5_best.json"
 
 
 def _components_from_summary(summary: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[float, ...]]:
@@ -195,11 +210,18 @@ def _experiment_for_solution(
     ):
         raise ValueError("Температурная сетка сводки не совпадает с −50/+20/+50 °C")
     physics_payload = config.get("physics")
-    physics = (
-        InversePhysicsConfig.from_dict(physics_payload)
-        if isinstance(physics_payload, Mapping)
-        else InversePhysicsConfig.legacy_validation()
-    )
+    if not isinstance(physics_payload, Mapping):
+        raise ValueError(
+            "Сводка не содержит физическую конфигурацию инженерного запуска; "
+            "график не должен строиться по legacy-результату"
+        )
+    physics = InversePhysicsConfig.from_dict(physics_payload)
+    if not physics.is_engineering:
+        raise ValueError(
+            "Сводка содержит неинженерную физическую конфигурацию; "
+            "ожидались p_0a=101325 Па, shock_wave=True, heat_enabled=True "
+            "и heat_barrel=True"
+        )
 
     return MixtureSensitivityExperiment(
         delta_kg_m3=solution.delta_kg_m3,
@@ -708,8 +730,7 @@ def plot_best_solutions(
                 runs[stage] = run_direct_problem(data)
 
             output_directory = (
-                inverse_results_root
-                / criterion
+                _criterion_results_root(criterion, inverse_results_root)
                 / "Graphs"
                 / "Direct trajectories"
                 / solution.category
@@ -723,6 +744,7 @@ def plot_best_solutions(
                 "Delta_kg_m3": solution.delta_kg_m3,
                 "omega_over_q": solution.charge_ratio,
                 "score": solution.score,
+                "physics": payload.get("config", {}).get("physics"),
                 "direct_runs": {
                     stage: {
                         "temperature_C": temperature_c,

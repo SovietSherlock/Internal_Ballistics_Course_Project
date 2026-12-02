@@ -47,6 +47,7 @@ from reportlab.platypus import (
 from reportlab.platypus.doctemplate import PageTemplate
 from reportlab.platypus.tableofcontents import TableOfContents
 from svglib.svglib import svg2rlg
+from inverse_problem import InversePhysicsConfig
 
 
 ROOT = Path(__file__).resolve().parent
@@ -54,6 +55,13 @@ OUTPUT = ROOT / "РПЗ ВБ Барышев С.А.pdf"
 BODY_OUTPUT = ROOT / ".rpz_body.pdf"
 TITLE_PDF = ROOT / "Sources/Титульный лист.pdf"
 ASSIGNMENT_PDF = ROOT / "Sources/Задание.pdf"
+WPM_RESULTS_ROOT = ROOT / "Results/Inverse problem/W_pm/Physical model"
+ZB5_RESULTS_ROOT = ROOT / "Results/Inverse problem/Z_B5"
+REPORT_LEFT_MARGIN = 3 * cm
+REPORT_RIGHT_MARGIN = 1.5 * cm
+REPORT_TOP_MARGIN = 2 * cm
+REPORT_BOTTOM_MARGIN = 2 * cm
+REPORT_CONTENT_WIDTH = A4[0] - REPORT_LEFT_MARGIN - REPORT_RIGHT_MARGIN
 S = math.pi * 1.04 * 0.1524**2 / 4.0
 Q = 43.56
 TARGET = 700.0
@@ -108,9 +116,27 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 
 def load_best(criterion: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if criterion == "W_pm":
-        payload = read_json(ROOT / "Results/Inverse problem/W_pm/Other/all_compositions_best.json")
+        payload = read_json(WPM_RESULTS_ROOT / "Other/all_compositions_best.json")
     else:
-        payload = read_json(ROOT / "Results/Inverse problem/Z_B5/Other/Z_B5_best.json")
+        payload = read_json(ZB5_RESULTS_ROOT / "Other/Z_B5_best.json")
+    physics = payload.get("config", {}).get("physics")
+    if not isinstance(physics, Mapping):
+        raise RuntimeError(
+            f"Сводка {criterion} не содержит физическую конфигурацию "
+            "инженерного запуска"
+        )
+    try:
+        physics_config = InversePhysicsConfig.from_dict(physics)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Сводка {criterion} содержит некорректную физическую конфигурацию"
+        ) from exc
+    if not physics_config.is_engineering:
+        raise RuntimeError(
+            f"Сводка {criterion} содержит неинженерную физическую конфигурацию: "
+            "ожидались p_0a=101325 Па, shock_wave=True, heat_enabled=True "
+            "и heat_barrel=True"
+        )
     return payload["final_summary"], payload
 
 
@@ -378,7 +404,13 @@ class ReportDocTemplate(BaseDocTemplate):
 
     def __init__(self, filename: str, **kwargs: Any):
         super().__init__(filename, pagesize=A4, **kwargs)
-        frame = Frame(3 * cm, 2 * cm, A4[0] - 4 * cm, A4[1] - 4 * cm, id="normal")
+        frame = Frame(
+            REPORT_LEFT_MARGIN,
+            REPORT_BOTTOM_MARGIN,
+            REPORT_CONTENT_WIDTH,
+            A4[1] - REPORT_TOP_MARGIN - REPORT_BOTTOM_MARGIN,
+            id="normal",
+        )
         self.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=draw_page_number)])
 
     def afterFlowable(self, flowable: Flowable) -> None:
@@ -458,11 +490,12 @@ H3 = ParagraphStyle(
     "Heading3",
     parent=H2,
     fontName="Times-Bold",
-    fontSize=14,
-    leading=21,
-    alignment=TA_LEFT,
+    fontSize=16,
+    leading=24,
+    alignment=TA_CENTER,
+    firstLineIndent=0,
     spaceBefore=8,
-    spaceAfter=5,
+    spaceAfter=8,
 )
 CAPTION = ParagraphStyle(
     "Caption",
@@ -615,7 +648,7 @@ def figure_caption(number: str, text: str) -> Paragraph:
     return p(f"Рисунок {number}. {text}", CAPTION)
 
 
-CONTENT_WIDTH = A4[0] - 4 * cm
+CONTENT_WIDTH = REPORT_CONTENT_WIDTH
 
 
 def table(
@@ -710,13 +743,21 @@ def add_text(story: list[Flowable], *paragraphs: str) -> None:
     story.extend(p(text) for text in paragraphs)
 
 
-def section_abstract(story: list[Flowable]) -> None:
+def section_abstract(story: list[Flowable], page_count: int | None = None) -> None:
     """Добавить обязательный реферативный блок отчёта."""
     story.append(heading("Реферат", 1))
+    volume = (
+        "Отчёт содержит "
+        f"{page_count} страниц, 20 рисунков, 6 таблиц, 1 приложение и 4 источника."
+        if page_count is not None
+        else
+        "В отчёте приведены 20 рисунков, 6 таблиц, 1 приложение и 4 источника."
+    )
     add_text(
         story,
         "Расчётно-пояснительная записка содержит описание математической модели, программной реализации и результатов баллистического проектирования нарезного артиллерийского орудия по варианту № 17.",
-        "В работе решаются прямая и обратная задачи внутренней баллистики. Прямая задача реализована на основе квазиодномерного лагранжева решателя `ozvb_lagrange` библиотеки pyballistics==1.2.1. По результатам прямых расчётов выполнен поиск допустимых одно-, двух- и трёхкомпонентных зарядов по критериям минимального полного объёма и температурной независимости.",
+        volume,
+        "В работе решаются прямая и обратная задачи внутренней баллистики. Прямая задача реализована на основе квазиодномерного лагранжева решателя `ozvb_lagrange` библиотеки pyballistics==1.2.1. По результатам прямых расчётов выполнен инженерный поиск допустимых одно-, двух- и трёхкомпонентных зарядов с учётом теплообмена со стволом и давления перед снарядом по критериям минимального полного объёма и температурной независимости.",
         "Приведены исходные данные, допущения, система дифференциальных уравнений, граничные условия, алгоритм численного интегрирования, описание оптимизационного конвейера, таблицы, карты поиска, временные диаграммы давления, скорости и координаты, а также исходные листинги программ.",
     )
     story.append(p("Ключевые слова: внутренняя баллистика, прямая задача, обратная задача, пороховой заряд, лагранжева модель, pyballistics, дифференциальная эволюция, температурная независимость.", BODY_NO_INDENT))
@@ -754,7 +795,8 @@ def section_statement(story: list[Flowable]) -> None:
         story,
         "Модель `ozvb_lagrange` библиотеки pyballistics==1.2.1 является квазиодномерной и лагранжевой. Канал имеет постоянную площадь $S$, а параметры газа считаются постоянными по поперечному сечению каждой ячейки. Сетка перемещается вместе с газом: масса ячейки не меняется, поэтому перенос массы через внутренние границы отсутствует.",
         r"Пороховая смесь рассматривается явно: $\omega_j$ — масса навески марки $j$, $\delta_j$ — плотность пороха, $f_j$ — сила пороха, $k_j$ — показатель адиабаты продуктов, $b_j$ — коволюм продуктов, $z_{e,j}$ — относительная толщина свода в конце горения. Также для каждой марки хранятся коэффициенты геометрического закона горения. Компоненты не заменяются одним усреднённым порохом; их взаимодействие происходит через общее давление $p_i$ в ячейке. Воспламенитель выделяется отдельным газовым компонентом: $\omega_{\mathrm{ign}}$ — его масса, $f_{\mathrm{ign}}$ — сила, $k_{\mathrm{ign}}$ — показатель адиабаты, $b_{\mathrm{ign}}$ — коволюм.",
-        r"В выполненных расчётах теплообмен отключён: $q_w=0$, где $q_w$ — плотность теплового потока к стенке. Внешнее давление отключено: $p_a=0$, где $p_a$ — давление перед снарядом. Поэтому соответствующие члены сохранены в общей математической записи библиотеки, но при численном запуске не вносят вклад. Внешняя баллистика, сопротивление воздуха, утечки газа и вращательное движение снаряда отдельно не моделируются.",
+        r"Для эталонной проверки прямой задачи из методического пособия приняты $q_w=0$ и $p_a=0$: в этой отдельной тестовой постановке теплообмен и сопротивление воздуха отсутствуют. Инженерные обратные расчёты `W_pm` и `Z_B5` выполняются с другой конфигурацией: `heat.enabled=true`, `heat.heat_barrel=true`, `windage.p_0a` задано как $101325\ \mathrm{Па}$ и `windage.shock_wave=true`. Поэтому в оптимизационных расчётах учитываются теплоотдача к стенке, прогрев стенки ствола и давление перед снарядом; утверждение $q_w=0$, $p_a=0$ к ним не относится.",
+        r"В инженерной конфигурации pyballistics вычисляет внешнее давление по скорости снаряда $v_p$. При $M_a=v_p/c_{0a}$ и $k_a$ используется зависимость $p_a=p_{0a}\left[1+\frac{k_a(k_a+1)}{4}M_a^2+k_aM_a\sqrt{1+\left(\frac{(k_a+1)M_a}{4}\right)^2}\right]$, где $p_{0a}=101325\ \mathrm{Па}$, $c_{0a}=340\ \mathrm{м/с}$ и $k_a=1{,}4$. Тепловой поток $q_w$ вычисляется включённой моделью теплообмена по локальным параметрам газа и стенки; начальная температура стенки задаётся равной $T_0$, а площадь теплоотдачи библиотека формирует как $F_0=4W_0/d$. Утечки газа и вращательное движение снаряда отдельно не моделируются.",
     )
     story.append(heading("Система дифференциальных уравнений", 3))
     story.append(p("Система pyballistics связывает кинематику лагранжевой сетки, движение газа, энергию, горение компонентов и движение снаряда:", BODY))
@@ -795,15 +837,15 @@ def section_statement(story: list[Flowable]) -> None:
     story.append(Equation([
         r"\psi_j(z_j)=\kappa_{1,j}z_j(1+\lambda_{1,j}z_j+\mu_{1,j}z_j^2),"
         r"\quad z_j\leq1,",
-        r"\psi_j(z_j)=\kappa_{1,j}(1+\lambda_{1,j}+\mu_{1,j})+"
-        r"\kappa_{2,j}(z_j-1)[1+\lambda_{2,j}(z_j-1)+\mu_{2,j}(z_j-1)^2],"
+        r"\psi_j(z_j)=\kappa_{1,j}(1+\lambda_{1,j}+\mu_{1,j})+",
+        r"\kappa_{2,j}(z_j-1)[1+\lambda_{2,j}(z_j-1)+\mu_{2,j}(z_j-1)^2],",
         r"\quad 1<z_j<z_{e,j},",
         r"\psi_j(z_j)=1,\quad z_j\geq z_{e,j}.",
     ], 9, 14))
     story.append(p(r"В (9) $z_j=e_j/e_{1,j}$ — относительная толщина сгоревшего свода, где $e_j$ — текущая глубина выгорания, а $e_{1,j}$ — исходная толщина свода. Коэффициенты $\kappa_{1,j}$, $\lambda_{1,j}$, $\mu_{1,j}$ задают первую ветвь геометрического закона, $\kappa_{2,j}$, $\lambda_{2,j}$, $\mu_{2,j}$ — вторую ветвь; $z_{e,j}$ — относительная толщина в конце горения. Реализация ограничивает $\psi_j$ интервалом $[0,1]$. Поэтому распад геометрического свода при $z_j=1$ может предшествовать полному сгоранию массы при $\psi_j=1$.", BODY))
     story.append(heading("Граничные условия", 3))
     story.append(p(r"В начальный момент $t=0$ снаряд находится в точке $x_p=0$, его скорость $v_p=0$, скорости всех границ газа равны нулю, а пороховые компоненты не сгорели: $z_j=0$ и $\psi_j=0$. Канал разбивается на $N$ равных по длине ячеек; начальная длина заснарядного пространства равна $l_0=W_0/S$, поэтому $x_i^0=-l_0+i\,l_0/N$. Давление в ячейках устанавливается равным $p_{\mathrm{ign},0}$, температура стенки равна $T_0$, а начальная температура газа определяется параметрами воспламенителя.", BODY))
-    story.append(p(r"На левой границе задаётся неподвижность $u_0=0$. На правой границе давление $p_p=p_{N-1}$ действует на снаряд. Если включено сопротивление воздуха, pyballistics вычисляет $p_a$ из атмосферного давления $p_{0a}$ и, при необходимости, числа Маха $Ma=v_p/c_{0a}$; в текущем проекте `shock_wave=False` и $p_{0a}=0$, поэтому $p_a=0$. Здесь $c_{0a}$ — скорость звука в воздухе, а $k_a$ — его показатель адиабаты.", BODY))
+    story.append(p(r"На левой границе задаётся неподвижность $u_0=0$. На правой границе давление $p_p=p_{N-1}$ действует на снаряд. В эталонной прямой задаче $p_a=0$, а в инженерных оптимизационных расчётах $p_a$ вычисляется по формуле внешнего давления, приведённой выше, с параметрами $p_{0a}=101325\ \mathrm{Па}$, $c_{0a}=340\ \mathrm{м/с}$ и $k_a=1{,}4$. Поэтому условие страгивания использует фактическую разность $p_p-p_a$.", BODY))
     story.append(p(r"Внутренняя граница каждой ячейки движется под действием разности соседних давлений. Для перехода от слоя $n$ к слою $n+1$ библиотека использует следующие разностные формулы:", BODY))
     story.append(Equation([
         r"u_i^{n+1}=u_i^n-\tau^nS\frac{p_i^n-p_{i-1}^n}"
@@ -853,7 +895,7 @@ def section_statement(story: list[Flowable]) -> None:
         r"{1/\rho_i^n-\chi_{0i}b_{\mathrm{ign}}"
         r"-\sum_j\chi_{ji}[(1-\psi_{ji}^n)/\delta_j+\psi_{ji}^nb_j]}}.",
     ], 15, 14))
-    story.append(p(r"В (15) $CFL$ — безразмерное число Куранта, $c_i$ — скорость звука в ячейке, а $0{,}5(u_i+u_{i+1})$ — средняя скорость её границ. В pyballistics дополнительно ограничивается резкий рост шага отношением $W=2048$, то есть новый шаг не может быть больше предыдущего в $W$ раз. В итоговых расчётах принято $CFL=0{,}9$ и $N=300$. Поле `dt=10^{-6}\ \mathrm{с}` передаётся в общий входной контракт проекта для совместимости и используется термодинамическим решателем; фактический шаг `ozvb_lagrange` определяется (15). Для предварительной оценки вариантов проект уменьшает $N$ и ограничивает вычислительную точность отдельной конфигурацией.", BODY))
+    story.append(p(r"В (15) $CFL$ — безразмерное число Куранта, $c_i$ — скорость звука в ячейке, а $0{,}5(u_i+u_{i+1})$ — средняя скорость её границ. В pyballistics дополнительно ограничивается резкий рост шага отношением $W=2048$, то есть новый шаг не может быть больше предыдущего в $W$ раз. В итоговых расчётах принято $CFL=0{,}9$ и $N=300$. Параметр $dt=10^{-6}\ \mathrm{с}$ передаётся в общий входной контракт проекта для совместимости с термодинамическим решателем; фактический шаг `ozvb_lagrange` определяется формулой (15). Для предварительной оценки вариантов проект уменьшает $N$ и ограничивает вычислительную точность отдельной конфигурацией.", BODY))
 
     story.append(heading("1.2. Постановка обратной задачи внутренней баллистики", 2))
     add_text(
@@ -1080,7 +1122,7 @@ def wpm_section(story: list[Flowable], start_figure: int) -> int:
     story.append(Spacer(1, 3*mm))
     best = best_by_metric(rows, "W_pm_plus20_m3")
     story.append(p(f"Лучшим по полному объёму является {category_adjective(best['summary_category'])} решение {composition(best)}. При $\\Delta={fnum(best['Delta_kg_m3'], 0)}$ кг/м³ и $\\omega/q={fnum(best['omega_over_q'], 3)}$ получено значение полного объёма при +20 °C {fnum(best['W_pm_plus20_m3'], 6)} м³, максимальное среднебаллистическое давление при +20 °C {fnum(best['p_m_max_plus20_mpa'], 3)} МПа и относительное положение полного сгорания {fnum(best['eta_e_plus20'], 3)}. Значения при −50 и +50 °C приведены в таблице 4 и на графиках траекторий; они не смешиваются с критерием температурной независимости.", BODY))
-    graph_dir = ROOT / "Results/Inverse problem/W_pm/Graphs"
+    graph_dir = WPM_RESULTS_ROOT / "Graphs"
     story.append(p("Перед локальным уточнением приведены карты полной дифференциальной эволюции. Они показывают точки, рассмотренные в основном эволюционном поиске, разделяют допустимые и недопустимые решения и отмечают лучшую найденную точку каждой категории.", BODY))
     for category, label in [("single_component", "однокомпонентного"), ("two_component", "двухкомпонентного"), ("three_component", "трёхкомпонентного")]:
         path = graph_dir / f"best_{category}_de_map.png"
@@ -1250,9 +1292,9 @@ def code_listing(story: list[Flowable]) -> None:
             story.append(PageBreak())
 
 
-def build() -> Path:
+def _build_story(page_count: int | None) -> list[Flowable]:
     story: list[Flowable] = []
-    section_abstract(story)
+    section_abstract(story, page_count)
     toc(story)
     section_intro(story)
     section_statement(story)
@@ -1268,16 +1310,33 @@ def build() -> Path:
     references(story)
     story.append(PageBreak())
     code_listing(story)
+    return story
+
+
+def _build_body_pdf(story: list[Flowable]) -> None:
     doc = ReportDocTemplate(
         str(BODY_OUTPUT),
-        leftMargin=3 * cm,
-        rightMargin=1 * cm,
-        topMargin=2 * cm,
-        bottomMargin=2 * cm,
+        leftMargin=REPORT_LEFT_MARGIN,
+        rightMargin=REPORT_RIGHT_MARGIN,
+        topMargin=REPORT_TOP_MARGIN,
+        bottomMargin=REPORT_BOTTOM_MARGIN,
         title="Расчётно-пояснительная записка — Барышев С. А.",
         author="Барышев С. А.",
     )
     doc.multiBuild(story)
+
+
+def build() -> Path:
+    # Сначала строится тело без числа страниц, затем реферат пересобирается
+    # с фактическим объёмом итогового документа. Два прохода нужны потому,
+    # что изменение одной строки реферата может повлиять на оглавление.
+    page_count: int | None = None
+    for _ in range(3):
+        _build_body_pdf(_build_story(page_count))
+        actual_page_count = len(PdfReader(str(BODY_OUTPUT)).pages) + 2
+        if actual_page_count == page_count:
+            break
+        page_count = actual_page_count
 
     if not TITLE_PDF.is_file() or not ASSIGNMENT_PDF.is_file():
         raise FileNotFoundError(

@@ -106,6 +106,16 @@ class InversePhysicsConfig:
             return "legacy_no_heat_no_windage"
         return "inverse_engineering"
 
+    @property
+    def is_engineering(self) -> bool:
+        """Проверить обязательный физический профиль инженерных batch-расчётов."""
+        return (
+            math.isclose(self.p_0a_pa, 101325.0, rel_tol=0.0, abs_tol=1e-6)
+            and self.shock_wave
+            and self.heat_enabled
+            and self.heat_barrel
+        )
+
     def validate(self) -> list[str]:
         """Проверить физические параметры до формирования входного контракта."""
         issues: list[str] = []

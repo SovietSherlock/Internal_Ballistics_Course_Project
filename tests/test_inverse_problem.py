@@ -100,6 +100,10 @@ class InverseProblemTests(unittest.TestCase):
         self.assertTrue(data.heat["heat_barrel"])
         self.assertEqual(data.heat["lambda_g"], 0.2218)
 
+    def test_engineering_physics_profile_is_explicit(self) -> None:
+        self.assertTrue(InversePhysicsConfig.engineering().is_engineering)
+        self.assertFalse(InversePhysicsConfig.legacy_validation().is_engineering)
+
     def test_legacy_physics_mode_remains_available(self) -> None:
         experiment = MixtureSensitivityExperiment(physics=InversePhysicsConfig.legacy_validation())
         data = build_mixture_input(experiment, ("17/7", "22/1 тр"), (0.25, 0.75), 293.15)
