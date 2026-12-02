@@ -1,4 +1,4 @@
-\documentclass[a4paper,14pt]{article}
+\documentclass[a4paper]{article}
 
 \usepackage{fontspec}
 \setmainfont[
@@ -31,6 +31,7 @@
   \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
 \newcounter{none}
 \usepackage{float}
+\floatplacement{figure}{H}
 \usepackage{longtable,booktabs,array}
 \usepackage{pdfpages}
 \usepackage{fancyhdr}
@@ -39,7 +40,17 @@
 \usepackage{caption}
 \usepackage{titlesec}
 \usepackage{xcolor}
+\usepackage{etoolbox}
 \newcommand{\reportcodesize}{\fontsize{7}{8.2}\selectfont}
+\newcommand{\reportbodyfont}{\fontsize{14}{21}\selectfont}
+\newcommand{\reportcaptionfont}{\fontsize{14}{21}\selectfont}
+\DeclareCaptionFont{reportcaption}{\reportcaptionfont}
+\newdimen\reportremainingheight
+\newcommand{\reportneedspace}[1]{%
+  \par
+  \reportremainingheight=\pagegoal
+  \advance\reportremainingheight by -\pagetotal
+  \ifdim\reportremainingheight<#1\newpage\fi}
 
 % В формулах греческие обозначения набираются прямым шрифтом.
 \let\reportalpha\alpha
@@ -144,21 +155,23 @@
 \titlespacing*{\subsubsection}{0pt}{12pt}{12pt}
 
 \captionsetup{
-  font={normalsize},
+  font=reportcaption,
   justification=centering,
   singlelinecheck=false,
   labelsep={period},
   skip=6pt
 }
-\captionsetup[figure]{justification=centering}
+\captionsetup[figure]{font=reportcaption,justification=centering}
+\AtBeginEnvironment{longtable}{\reportcaptionfont}
+\AtBeginEnvironment{figure}{\reportcaptionfont}
 \renewcommand{\arraystretch}{1.15}
 \setlength{\LTleft}{0pt}
 \setlength{\LTright}{0pt}
 \setlength{\tabcolsep}{3pt}
 \newcommand{\reporttablecaption}[1]{%
-  \par\noindent
+  \par\noindent\reportneedspace{8\baselineskip}%
   \begin{flushright}
-  \fontsize{14}{21}\selectfont #1
+  \reportcaptionfont #1
   \end{flushright}
   \vspace{6pt}}
 
@@ -194,7 +207,7 @@
 
 \pagestyle{fancy}
 \fancyhf{}
-\fancyfoot[C]{\thepage}
+\fancyfoot[C]{\reportcaptionfont\thepage}
 \renewcommand{\headrulewidth}{0pt}
 
 \begin{document}
@@ -213,6 +226,8 @@
 ]{Sources/Задание.pdf}
 \clearpage
 \setcounter{page}{3}
+\reportbodyfont
+\sloppy
 
 $body$
 
