@@ -23,6 +23,7 @@
 \usepackage{indentfirst}
 
 \usepackage{amsmath,amssymb}
+\usepackage{mathptmx}
 \usepackage{graphicx}
 \setkeys{Gin}{width=\linewidth,height=0.75\textheight,keepaspectratio}
 \newcommand{\pandocbounded}[1]{#1}
@@ -39,6 +40,88 @@
 \usepackage{titlesec}
 \usepackage{xcolor}
 \newcommand{\reportcodesize}{\fontsize{7}{8.2}\selectfont}
+
+% В формулах греческие обозначения набираются прямым шрифтом.
+\let\reportalpha\alpha
+\let\reportbeta\beta
+\let\reportgamma\gamma
+\let\reportdelta\delta
+\let\reportepsilon\epsilon
+\let\reportvarepsilon\varepsilon
+\let\reportzeta\zeta
+\let\reporteta\eta
+\let\reporttheta\theta
+\let\reportvartheta\vartheta
+\let\reportiota\iota
+\let\reportkappa\kappa
+\let\reportlambda\lambda
+\let\reportmu\mu
+\let\reportnu\nu
+\let\reportxi\xi
+\let\reportpi\pi
+\let\reportvarpi\varpi
+\let\reportrho\rho
+\let\reportvarrho\varrho
+\let\reportsigma\sigma
+\let\reportvarsigma\varsigma
+\let\reporttau\tau
+\let\reportupsilon\upsilon
+\let\reportphi\phi
+\let\reportvarphi\varphi
+\let\reportchi\chi
+\let\reportpsi\psi
+\let\reportomega\omega
+\let\reportGamma\Gamma
+\let\reportDelta\Delta
+\let\reportTheta\Theta
+\let\reportLambda\Lambda
+\let\reportXi\Xi
+\let\reportPi\Pi
+\let\reportSigma\Sigma
+\let\reportUpsilon\Upsilon
+\let\reportPhi\Phi
+\let\reportPsi\Psi
+\let\reportOmega\Omega
+\renewcommand{\alpha}{\mathrm{\reportalpha}}
+\renewcommand{\beta}{\mathrm{\reportbeta}}
+\renewcommand{\gamma}{\mathrm{\reportgamma}}
+\renewcommand{\delta}{\mathrm{\reportdelta}}
+\renewcommand{\epsilon}{\mathrm{\reportepsilon}}
+\renewcommand{\varepsilon}{\mathrm{\reportvarepsilon}}
+\renewcommand{\zeta}{\mathrm{\reportzeta}}
+\renewcommand{\eta}{\mathrm{\reporteta}}
+\renewcommand{\theta}{\mathrm{\reporttheta}}
+\renewcommand{\vartheta}{\mathrm{\reportvartheta}}
+\renewcommand{\iota}{\mathrm{\reportiota}}
+\renewcommand{\kappa}{\mathrm{\reportkappa}}
+\renewcommand{\lambda}{\mathrm{\reportlambda}}
+\renewcommand{\mu}{\mathrm{\reportmu}}
+\renewcommand{\nu}{\mathrm{\reportnu}}
+\renewcommand{\xi}{\mathrm{\reportxi}}
+\renewcommand{\pi}{\mathrm{\reportpi}}
+\renewcommand{\varpi}{\mathrm{\reportvarpi}}
+\renewcommand{\rho}{\mathrm{\reportrho}}
+\renewcommand{\varrho}{\mathrm{\reportvarrho}}
+\renewcommand{\sigma}{\mathrm{\reportsigma}}
+\renewcommand{\varsigma}{\mathrm{\reportvarsigma}}
+\renewcommand{\tau}{\mathrm{\reporttau}}
+\renewcommand{\upsilon}{\mathrm{\reportupsilon}}
+\renewcommand{\phi}{\mathrm{\reportphi}}
+\renewcommand{\varphi}{\mathrm{\reportvarphi}}
+\renewcommand{\chi}{\mathrm{\reportchi}}
+\renewcommand{\psi}{\mathrm{\reportpsi}}
+\renewcommand{\omega}{\mathrm{\reportomega}}
+\renewcommand{\Gamma}{\mathrm{\reportGamma}}
+\renewcommand{\Delta}{\mathrm{\reportDelta}}
+\renewcommand{\Theta}{\mathrm{\reportTheta}}
+\renewcommand{\Lambda}{\mathrm{\reportLambda}}
+\renewcommand{\Xi}{\mathrm{\reportXi}}
+\renewcommand{\Pi}{\mathrm{\reportPi}}
+\renewcommand{\Sigma}{\mathrm{\reportSigma}}
+\renewcommand{\Upsilon}{\mathrm{\reportUpsilon}}
+\renewcommand{\Phi}{\mathrm{\reportPhi}}
+\renewcommand{\Psi}{\mathrm{\reportPsi}}
+\renewcommand{\Omega}{\mathrm{\reportOmega}}
 
 \setcounter{secnumdepth}{0}
 \setcounter{tocdepth}{2}
@@ -64,13 +147,20 @@
   font={normalsize},
   justification=centering,
   singlelinecheck=false,
-  labelsep={space},
+  labelsep={period},
   skip=6pt
 }
+\captionsetup[figure]{justification=centering}
 \renewcommand{\arraystretch}{1.15}
 \setlength{\LTleft}{0pt}
 \setlength{\LTright}{0pt}
 \setlength{\tabcolsep}{3pt}
+\newcommand{\reporttablecaption}[1]{%
+  \par\noindent
+  \begin{flushright}
+  \fontsize{14}{21}\selectfont #1
+  \end{flushright}
+  \vspace{6pt}}
 
 \DefineVerbatimEnvironment{ReportCode}{Verbatim}{
   fontsize=\reportcodesize,
@@ -108,6 +198,8 @@
 \renewcommand{\headrulewidth}{0pt}
 
 \begin{document}
+\renewcommand{\figurename}{Рис.}
+\renewcommand{\tablename}{Таблица}
 
 \includepdf[
   pages=-,

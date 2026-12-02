@@ -51,43 +51,71 @@ function Add-TableBorders([string]$path) {
         $path,
         [System.Text.UTF8Encoding]::new($false)
     )
-    $insideTable = $false
-    $result = foreach ($line in $source) {
-        if ($line -match '\\begin\{longtable\}\[\]\{@\{\}lcr@\{\}\}') {
-            $insideTable = $true
-            $line = $line -replace (
-                '\\begin\{longtable\}\[\]\{@\{\}lcr@\{\}\}',
-                '\begin{longtable}[]{|l|c|r|}'
-            )
+    function New-CenteredTableSpec([int]$columnCount) {
+        $gapCount = 2 * ($columnCount - 1)
+        $ruleCount = $columnCount + 1
+        $share = (1.0 / $columnCount).ToString(
+            "0.0000000000",
+            [System.Globalization.CultureInfo]::InvariantCulture
+        )
+        $width = (
+            "(\linewidth - ${gapCount}\tabcolsep - " +
+            "${ruleCount}\arrayrulewidth) * \real{$share}"
+        )
+        $columns = for ($column = 1; $column -le $columnCount; $column++) {
+            ">{\centering\arraybackslash}m{$width}"
         }
-        elseif ($line -match '\\begin\{longtable\}\[\]\{@\{\}$') {
+        "\begin{longtable}{@{}|" + ($columns -join "|") + "|@{}}"
+    }
+
+    $insideTable = $false
+    $result = [System.Collections.Generic.List[string]]::new()
+    for ($index = 0; $index -lt $source.Count; $index++) {
+        $line = $source[$index]
+        if ($line -match '^\\begin\{longtable\}') {
+            $specLines = [System.Collections.Generic.List[string]]::new()
+            [void]$specLines.Add($line)
+            if ($line -notmatch '@\{\}\}\s*$') {
+                do {
+                    $index++
+                    [void]$specLines.Add($source[$index])
+                } while ($source[$index] -notmatch '@\{\}\}\s*$')
+            }
+            $joinedSpec = $specLines -join "`n"
+            $columnCount = ([regex]::Matches($joinedSpec, 'p\{')).Count
+            if ($columnCount -eq 0) {
+                $plainSpec = $joinedSpec -replace '^.*\\begin\{longtable\}\[\]\{', ''
+                $plainSpec = $plainSpec -replace '@\{\}', ''
+                $columnCount = ([regex]::Matches($plainSpec, '[lcr]')).Count
+            }
+            if ($columnCount -le 0) {
+                throw "Не удалось определить число столбцов таблицы в $path"
+            }
+            [void]$result.Add((New-CenteredTableSpec $columnCount))
             $insideTable = $true
-            $line = '\begin{longtable}[]{|@{}'
+            continue
         }
 
         if ($insideTable -and $line -match '^\s*>.*p\{') {
-            if ($line -match '@\{\}\}$') {
-                $line = $line -replace '@\{\}\}$', '|@{}}'
-            }
-            elseif ($line -notmatch '\|\s*$') {
-                $line = "$line|"
-            }
+            $line = $line -replace 'p\{', 'm\{'
         }
 
         if ($insideTable) {
+            $line = $line -replace '\\begin\{minipage\}\[b\]', '\begin{minipage}[c]'
+            $line = $line -replace '\\ragged(right|left)', '\centering'
             $line = $line -replace '\\(toprule|midrule|bottomrule)\\noalign\{\}', '\hline'
-            if ($line -match '\\\\\s*$') {
+            if ($line -match '\\\\\s*$' -and $line -notmatch '\\hline\s*$') {
                 $line = "$line\hline"
             }
         }
 
         $isEnd = $line -match '\\end\{longtable\}'
-        $line
+        [void]$result.Add($line)
         if ($isEnd) {
             $insideTable = $false
         }
     }
-    Write-Utf8File $path $result
+    Write-Utf8File $path ([string[]]$result)
 }
 
 function Add-EquationNumbers([string]$path) {
