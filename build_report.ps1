@@ -51,24 +51,43 @@ function Add-TableBorders([string]$path) {
         $path,
         [System.Text.UTF8Encoding]::new($false)
     )
-    function New-CenteredTableSpec([int]$columnCount) {
-        $gapCount = 2 * ($columnCount - 1)
+    function Get-TableWeights([int]$tableIndex, [int]$columnCount) {
+        $weights = switch ($tableIndex) {
+            1 { @(0.42, 0.20, 0.38) }
+            2 { @(0.48, 0.18, 0.17, 0.17) }
+            3 { @(0.15, 0.28, 0.13, 0.09, 0.12, 0.17, 0.06) }
+            4 { @(0.17, 0.10, 0.11, 0.12, 0.20, 0.18, 0.12) }
+            5 { @(0.14, 0.25, 0.10, 0.09, 0.10, 0.12, 0.10, 0.10) }
+            6 { @(0.15, 0.08, 0.10, 0.10, 0.18, 0.16, 0.12, 0.11) }
+            default { @(1.0 / $columnCount) * $columnCount }
+        }
+        if ($weights.Count -ne $columnCount) {
+            throw "Не задана схема ширин для таблицы $tableIndex с $columnCount столбцами"
+        }
+        return [double[]]$weights
+    }
+
+    function New-CenteredTableSpec([int]$columnCount, [double[]]$weights) {
+        # Дополнительные 2\tabcolsep учитывают межколоночные интервалы,
+        # которые сохраняются array-пакетом рядом с вертикальными линиями.
+        $gapCount = 2 * $columnCount
         $ruleCount = $columnCount + 1
-        $share = (1.0 / $columnCount).ToString(
-            "0.0000000000",
-            [System.Globalization.CultureInfo]::InvariantCulture
-        )
-        $width = (
-            "(\linewidth - ${gapCount}\tabcolsep - " +
-            "${ruleCount}\arrayrulewidth) * \real{$share}"
-        )
         $columns = for ($column = 1; $column -le $columnCount; $column++) {
+            $share = $weights[$column - 1].ToString(
+                "0.0000000000",
+                [System.Globalization.CultureInfo]::InvariantCulture
+            )
+            $width = (
+                "(\linewidth - ${gapCount}\tabcolsep - " +
+                "${ruleCount}\arrayrulewidth) * \real{$share}"
+            )
             ">{\centering\arraybackslash}m{$width}"
         }
         "\begin{longtable}{@{}|" + ($columns -join "|") + "|@{}}"
     }
 
     $insideTable = $false
+    $tableIndex = 0
     $result = [System.Collections.Generic.List[string]]::new()
     for ($index = 0; $index -lt $source.Count; $index++) {
         $line = $source[$index]
@@ -91,7 +110,9 @@ function Add-TableBorders([string]$path) {
             if ($columnCount -le 0) {
                 throw "Не удалось определить число столбцов таблицы в $path"
             }
-            [void]$result.Add((New-CenteredTableSpec $columnCount))
+            $tableIndex++
+            $weights = Get-TableWeights $tableIndex $columnCount
+            [void]$result.Add((New-CenteredTableSpec $columnCount $weights))
             $insideTable = $true
             continue
         }

@@ -951,7 +951,7 @@ def run_zb5_single_full_grid_powders(
     cache_lock: threading.Lock,
     progress_callback: ProgressCallback | None = None,
 ) -> list[ZB5OptimizationResult]:
-    """Выполнить полный перебор 27x15 для выбранных чистых порошков."""
+    """Выполнить полный перебор 27x15 для выбранных чистых порохов."""
     config = _zb5_grid_config(config)
     config.validate()
     names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
@@ -1065,7 +1065,7 @@ def _zb5_screening_from_fast_results(
     selected_powders: Sequence[str],
     execution_time_s: float,
 ) -> ZB5ScreeningRun:
-    """Сформировать совместимую сводку порошков из полного single-перебора."""
+    """Сформировать совместимую сводку порохов из полного single-перебора."""
     ranked = sorted(
         fast_results,
         key=lambda item: (
@@ -1487,7 +1487,7 @@ def screen_zb5_pairs(
     cache_lock: threading.Lock | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> list[CompositionScreeningResult]:
-    """Ранжировать все уникальные пары отобранных порошков по Z_B5."""
+    """Ранжировать все уникальные пары отобранных порохов по Z_B5."""
     names = _validate_powders(powders)
     return _screen_zb5_compositions(
         list(combinations(names, 2)),
@@ -1510,7 +1510,7 @@ def screen_zb5_triplets(
     cache_lock: threading.Lock | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> list[CompositionScreeningResult]:
-    """Ранжировать все уникальные тройки отобранных порошков по Z_B5."""
+    """Ранжировать все уникальные тройки отобранных порохов по Z_B5."""
     names = _validate_powders(powders)
     return _screen_zb5_compositions(
         list(combinations(names, 3)),
@@ -2025,7 +2025,7 @@ def run_all_zb5_compositions(
     try:
         fast_config = _screening_config(config)
 
-        # 1. Полный перебор базовой сетки для всех выбранных чистых порошков.
+        # 1. Полный перебор базовой сетки для всех выбранных чистых порохов.
         stage_started = time.perf_counter()
         single_names = list(all_names[: min(single_fast_limit, len(all_names))])
         singles = run_zb5_single_full_grid_powders(
@@ -2078,7 +2078,7 @@ def run_all_zb5_compositions(
         if len(selected_powders) < min(2, len(ranked_powder_names)):
             selected_powders = tuple(ranked_powder_names[:screen_top_n])
         if len(selected_powders) < 2:
-            raise SensitivityInputError("Для парного Z_B5-поиска нужны минимум два порошка")
+            raise SensitivityInputError("Для парного Z_B5-поиска нужны минимум два пороха")
         screening = _zb5_screening_from_fast_results(
             all_names,
             singles,
@@ -2086,7 +2086,7 @@ def run_all_zb5_compositions(
             stage_times["single_full_grid"],
         )
 
-        # 3. Предварительная оценка полного набора пар выбранных порошков.
+        # 3. Предварительная оценка полного набора пар выбранных порохов.
         pairs = list(combinations(screening.top_powders, 2))[:fast_pair_limit]
         stage_started = time.perf_counter()
 
@@ -2143,7 +2143,7 @@ def run_all_zb5_compositions(
             setattr(result, "selected_for_final", True)
         stage_times["pair_final"] = time.perf_counter() - stage_started
 
-        # 4. Предварительная оценка полного набора троек выбранных порошков.
+        # 4. Предварительная оценка полного набора троек выбранных порохов.
         triplets = list(combinations(screening.top_powders, 3))[:fast_triplet_limit]
         stage_started = time.perf_counter()
 
@@ -2876,9 +2876,9 @@ def run_zb5_cli(args: argparse.Namespace) -> int:
     )
     progress.finish()
     print(
-        f"Полный перебор: {len(batch.single_results)} порошков (27x15 на каждый), "
+        f"Полный перебор: {len(batch.single_results)} порохов (27x15 на каждый), "
         f"{len(batch.fast_pair_results)} пар, {len(batch.fast_triplet_results)} троек; "
-        f"выбрано порошков для комбинаций: {len(batch.screening.top_powders)}"
+        f"выбрано порохов для комбинаций: {len(batch.screening.top_powders)}"
     )
     print(
         f"Точный перебор singles={len(batch.precision_single_results)}; "
@@ -2914,7 +2914,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         "--single-fast-limit",
         type=int,
         default=DEFAULT_BATCH_SINGLE_FAST_LIMIT,
-        help="сколько чистых порошков направить на полный перебор сетки 27x15",
+        help="сколько чистых порохов направить на полный перебор сетки 27x15",
     )
     parser.add_argument("--fast-triplet-limit", type=int, default=DEFAULT_BATCH_TRIPLET_FAST_LIMIT)
     parser.add_argument("--pair-screen-ranked-limit", type=int, default=DEFAULT_PAIR_SCREEN_RANKED_LIMIT)

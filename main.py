@@ -86,25 +86,25 @@ class ConsoleProgressReporter:
         "screening": "Screening порохов",
         "pair_screening": "Screening пар",
         "triplet_screening": "Screening троек",
-        "single_de": "Fast DE по чистым порошкам",
-        "single_fast": "Fast DE по чистым порошкам",
-        "single_final": "Подробная DE по чистым порошкам",
-        "single_full_grid": "Полный перебор сетки чистых порошков",
-        "single_precision_grid": "Точный полный перебор пяти чистых порошков",
+        "single_de": "Fast DE по чистым порохам",
+        "single_fast": "Fast DE по чистым порохам",
+        "single_final": "Подробная DE по чистым порохам",
+        "single_full_grid": "Полный перебор сетки чистых порохов",
+        "single_precision_grid": "Точный полный перебор пяти чистых порохов",
         "fast_de": "Fast DE по парам",
         "fast_pairs": "Fast DE по парам",
         "fast_triplets": "Fast DE по тройкам",
         "final_de": "Финальный DE",
         "final_pairs": "Финальный DE по парам",
         "final_triplets": "Финальный DE по тройкам",
-        "precision_single": "Точное уточнение чистых порошков",
+        "precision_single": "Точное уточнение чистых порохов",
         "precision_pair": "Точное уточнение пар",
         "precision_triplet": "Точное уточнение троек",
         "de": "DE поколения",
         "maps": "Карты смеси",
         "final_maps": "Итоговые карты состава",
         "saving": "Сохранение результатов",
-        "zb5_screening": "Z_B5 предварительная оценка порошков",
+        "zb5_screening": "Z_B5 предварительная оценка порохов",
         "zb5_single": "Z_B5 уточнение одиночных",
         "zb5_single_de": "Z_B5 предварительная оценка одиночных составов",
         "zb5_single_final": "Z_B5 эволюционный поиск одиночных составов",
@@ -307,13 +307,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--screen-top-n",
         type=int,
         default=25,
-        help="сколько порошков оставить для формирования пар и троек",
+        help="сколько порохов оставить для формирования пар и троек",
     )
     parser.add_argument(
         "--single-fast-limit",
         type=int,
         default=102,
-        help="сколько чистых порошков направить на полный перебор сетки 27x15",
+        help="сколько чистых порохов направить на полный перебор сетки 27x15",
     )
     parser.add_argument(
         "--fast-pair-limit",
@@ -506,9 +506,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             progress.finish()
             print(
-                f"Полный перебор: {len(batch.single_results)} порошков (27x15 на каждый), "
+                f"Полный перебор: {len(batch.single_results)} порохов (27x15 на каждый), "
                 f"{len(batch.fast_pair_results)} пар, {len(batch.fast_triplet_results)} троек; "
-                f"выбрано порошков для комбинаций: {len(batch.screening.top_powders)}"
+                f"выбрано порохов для комбинаций: {len(batch.screening.top_powders)}"
             )
             print(
                 f"Точный перебор singles={len(batch.precision_single_results)}, "

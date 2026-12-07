@@ -44,6 +44,16 @@
 \newcommand{\reportcodesize}{\fontsize{7}{8.2}\selectfont}
 \newcommand{\reportbodyfont}{\fontsize{14}{21}\selectfont}
 \newcommand{\reportcaptionfont}{\fontsize{14}{21}\selectfont}
+\newcommand{\reporttablefont}{\fontsize{10}{12}\selectfont}
+\newcommand{\reportbold}[1]{{\bfseries\boldmath #1}}
+\newcommand{\reportheadingfont}{%
+  \normalfont\fontsize{16}{24}\selectfont\bfseries\boldmath\centering}
+\newcommand{\reporttablecellsetup}{%
+  \hyphenpenalty=10000
+  \exhyphenpenalty=10000
+  \lefthyphenmin=62
+  \righthyphenmin=62
+  \emergencystretch=1em}
 \DeclareCaptionFont{reportcaption}{\reportcaptionfont}
 \newdimen\reportremainingheight
 \newcommand{\reportneedspace}[1]{%
@@ -141,14 +151,18 @@
 \renewcommand{\tablename}{Таблица}
 \renewcommand{\refname}{Список литературы}
 
+\makeatletter
+\newcommand{\reporttableofcontents}{\@starttoc{toc}}
+\makeatother
+
 \titleformat{\section}
-  {\normalfont\bfseries\fontsize{16}{24}\selectfont\centering}
+  {\reportheadingfont}
   {}{0pt}{}
 \titleformat{\subsection}
-  {\normalfont\bfseries\fontsize{16}{24}\selectfont\centering}
+  {\reportheadingfont}
   {}{0pt}{}
 \titleformat{\subsubsection}
-  {\normalfont\bfseries\fontsize{16}{24}\selectfont\centering}
+  {\reportheadingfont}
   {}{0pt}{}
 \titlespacing*{\section}{0pt}{12pt}{12pt}
 \titlespacing*{\subsection}{0pt}{12pt}{12pt}
@@ -162,7 +176,7 @@
   skip=6pt
 }
 \captionsetup[figure]{font=reportcaption,justification=centering}
-\AtBeginEnvironment{longtable}{\reportcaptionfont}
+\AtBeginEnvironment{longtable}{\reporttablefont\reporttablecellsetup}
 \AtBeginEnvironment{figure}{\reportcaptionfont}
 \renewcommand{\arraystretch}{1.15}
 \setlength{\LTleft}{0pt}

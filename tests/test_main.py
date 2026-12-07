@@ -32,7 +32,7 @@ class ConsoleProgressReporterTests(unittest.TestCase):
 
         lines = stream.getvalue().splitlines()
         self.assertEqual(len(lines), 2)
-        self.assertIn("Fast DE по чистым порошкам", lines[0])
+        self.assertIn("Fast DE по чистым порохам", lines[0])
         self.assertIn("0/102", lines[0])
         self.assertIn("1/102", lines[1])
 

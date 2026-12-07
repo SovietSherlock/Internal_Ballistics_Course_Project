@@ -2689,7 +2689,7 @@ def screen_powders(
 ) -> PowderScreeningRun:
     """Быстро ранжировать чистые пороха и оставить ``top_n`` кандидатов.
 
-    Для каждого порошка выполняются 12 точек редкой сетки
+    Для каждого пороха выполняются 12 точек редкой сетки
     ``Delta``/``omega/q`` с ``n_cells=120`` и ``dt=2e-6``. Нулевой второй
     компонент передаётся только как технический элемент контракта смеси и не
     попадает в прямой расчёт.
@@ -2950,7 +2950,7 @@ def refine_single_powders(
     cache_lock: threading.Lock | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> list[SingleOptimizationResult]:
-    """Уточнить top-порошки на полной сетке Delta/omega/q."""
+    """Уточнить top-порохи на полной сетке Delta/omega/q."""
     config.validate()
     names = tuple(dict.fromkeys(name.strip() for name in powders if name.strip()))
     available = tuple(dict.fromkeys(name.strip() for name in all_powders if name.strip()))
@@ -3123,7 +3123,7 @@ def run_pairwise_optimization(
         }
         if missing_names:
             raise SensitivityInputError(
-                "В pair-файле есть марки, отсутствующие в списке порошков: "
+                "В pair-файле есть марки, отсутствующие в списке порохов: "
                 + ", ".join(sorted(missing_names))
             )
 
@@ -3373,13 +3373,13 @@ def _select_every_fourth_powder(
     ranked_powders: Sequence[str],
     stride: int = DEFAULT_PAIR_POWDER_STRIDE,
 ) -> tuple[str, ...]:
-    """Выбрать каждый четвёртый порошок из полного рейтинга.
+    """Выбрать каждый четвёртый порох из полного рейтинга.
 
     Используются 1-based позиции 4, 8, ..., 100. Для 102 марок это даёт
-    ровно 25 порошков и буквально соответствует принятому правилу отбора.
+    ровно 25 порохов и буквально соответствует принятому правилу отбора.
     """
     if stride <= 0:
-        raise SensitivityInputError("Шаг отбора порошков должен быть положительным")
+        raise SensitivityInputError("Шаг отбора порохов должен быть положительным")
     selected = tuple(ranked_powders[stride - 1 :: stride])
     return selected
 
@@ -3390,7 +3390,7 @@ def _powder_screening_from_fast_results(
     selected_powders: Sequence[str],
     execution_time_s: float,
 ) -> PowderScreeningRun:
-    """Сформировать совместимую сводку порошков из полного single-перебора."""
+    """Сформировать совместимую сводку порохов из полного single-перебора."""
     by_name = {result.powder_a: result for result in fast_results}
     ranked = sorted(
         fast_results,
@@ -3825,7 +3825,7 @@ def run_all_compositions_optimization(
     try:
         fast_config = _screening_config(config)
 
-        # 1. Полный перебор базовой сетки для всех чистых порошков.
+        # 1. Полный перебор базовой сетки для всех чистых порохов.
         single_names = list(powder_names[: min(single_fast_limit, len(powder_names))])
         stage_started = time.perf_counter()
 
@@ -3898,13 +3898,13 @@ def run_all_compositions_optimization(
         )[:screen_top_n]
         # Для малых синтетических наборов в автоматических тестах буквальный
         # stride может вернуть только одну марку. В рабочем batch из 102
-        # порошков это условие не срабатывает; для тестового набора сохраняем
+                # порохов это условие не срабатывает; для тестового набора сохраняем
         # возможность построить хотя бы одну пару.
         if len(selected_powders) < min(2, len(ranked_powder_names)):
             selected_powders = tuple(ranked_powder_names[:screen_top_n])
         if len(selected_powders) < 2:
             raise SensitivityInputError(
-                "После отбора порошков недостаточно марок для парного поиска"
+                "После отбора порохов недостаточно марок для парного поиска"
             )
         screening = _powder_screening_from_fast_results(
             powder_names,
